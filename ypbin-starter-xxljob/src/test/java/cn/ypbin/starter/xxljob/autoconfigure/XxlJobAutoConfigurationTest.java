@@ -124,9 +124,9 @@ class XxlJobAutoConfigurationTest {
         XxlJobSpringExecutor executor = auto.xxlJobExecutor(properties);
 
         assertThat(readPrivateField(executor, "logPath")).isEqualTo(UPSTREAM_DEFAULT_LOG_PATH);
-        // GLUE 开关默认开启；AccessToken 默认空串（但装配期必须显式配置，空串会被上一条用例拦截）
-        assertThat(executor.getGlueEnabled()).isTrue();
-        assertThat(new XxlJobProperties().isGlueEnabled()).isTrue();
+        // GLUE 开关默认关闭（远程代码执行面默认不打开）；AccessToken 默认空串（但装配期必须显式配置，空串会被上一条用例拦截）
+        assertThat(executor.getGlueEnabled()).isFalse();
+        assertThat(new XxlJobProperties().isGlueEnabled()).isFalse();
         assertThat(new XxlJobProperties().getAccessToken()).isEmpty();
     }
 

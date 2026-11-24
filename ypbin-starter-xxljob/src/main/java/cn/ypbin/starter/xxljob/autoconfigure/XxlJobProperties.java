@@ -82,11 +82,14 @@ public class XxlJobProperties {
     private int logRetentionDays = 30;
 
     /**
-     * 是否启用 GLUE（非 BEAN）模式任务（3.5.0 新增，执行器维度；默认 true）。
+     * 是否启用 GLUE（非 BEAN）模式任务（3.5.0 新增，执行器维度；**默认关闭**）。
      *
-     * <p>关闭后本执行器只执行 {@code @XxlJob} 注册的 BEAN 任务，不再加载/执行 GLUE 模式任务。</p>
+     * <p>GLUE 模式下调度中心可把任意源码下发到执行器进程并执行，等于把「调度中心」升级成
+     * 「远程代码执行入口」：调度中心或其 AccessToken 被攻破即可在业务进程里执行任意代码。
+     * 平台任务一律用 {@code @XxlJob} 注册的 BEAN 任务，默认关闭即默认不具备该通道；
+     * 确实需要 GLUE 的宿主显式配置 {@code ypbin.xxl-job.glue-enabled=true}。</p>
      */
-    private boolean glueEnabled = true;
+    private boolean glueEnabled = false;
 
     public boolean isEnabled() {
         return enabled;
