@@ -24,6 +24,8 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -171,7 +173,26 @@ public class IdentityHeaderFilter extends OncePerRequestFilter {
             return false;
         }
         String actual = request.getHeader(trustedSourceHeader);
-        return StringUtils.hasText(actual) && trustedSourceToken.equals(actual.trim());
+        if (!StringUtils.hasText(actual)) {
+            return false;
+        }
+        return constantTimeEquals(trustedSourceToken, actual.trim());
+    }
+
+    /**
+     * 共享密钥的常量时间比较。
+     *
+     * <p>来源标记是网关与本服务共享的密钥：用 {@code String#equals} 比较会按首个不同字节提前返回，
+     * 攻击者可据此逐字节探测密钥（同仓 {@code InternalTokenVerifier} 有同样的约定，不得改回 equals）。</p>
+     *
+     * @param expected 期望值
+     * @param actual   请求值（调用方保证非空）
+     * @return 完全一致返回 {@code true}
+     */
+    private static boolean constantTimeEquals(String expected, String actual) {
+        return MessageDigest.isEqual(
+            expected.getBytes(StandardCharsets.UTF_8),
+            actual.getBytes(StandardCharsets.UTF_8));
     }
 
     /**

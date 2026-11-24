@@ -18,7 +18,10 @@ package cn.ypbin.starter.security.client;
 import cn.dev33.satoken.stp.StpUtil;
 import cn.dev33.satoken.stp.parameter.SaLoginParameter;
 import cn.ypbin.starter.security.autoconfigure.SecurityProperties;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Locale;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 默认登录客户端运行时服务。
@@ -112,7 +115,7 @@ public class DefaultLoginClientService implements LoginClientService {
             throw new LoginClientException("客户端已禁用");
         }
         if (client.getClientSecret() != null && !client.getClientSecret().isBlank()
-            && !client.getClientSecret().equals(request.getClientSecret())) {
+            && !constantTimeEquals(client.getClientSecret(), request.getClientSecret())) {
             throw new LoginClientException("客户端认证失败");
         }
         if (request.getAuthType() != null && !request.getAuthType().isBlank()
@@ -122,6 +125,25 @@ public class DefaultLoginClientService implements LoginClientService {
                 .noneMatch(request.getAuthType()::equals)) {
             throw new LoginClientException("客户端不支持当前认证方式");
         }
+    }
+
+    /**
+     * 客户端密钥的常量时间比较（空值视为不匹配）。
+     *
+     * <p>客户端密钥是共享凭据：{@code String#equals} 会按首个不同字节提前返回，可被逐字节计时探测，
+     * 故按 UTF-8 字节做常量时间比较（与 {@code InternalTokenVerifier} 同口径）。</p>
+     *
+     * @param expected 已配置的客户端密钥
+     * @param actual   请求携带的客户端密钥（可空）
+     * @return 完全一致返回 {@code true}
+     */
+    private static boolean constantTimeEquals(String expected, @Nullable String actual) {
+        if (actual == null) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+            expected.getBytes(StandardCharsets.UTF_8),
+            actual.getBytes(StandardCharsets.UTF_8));
     }
 
     private LoginClientRequest normalize(LoginClientRequest request) {
