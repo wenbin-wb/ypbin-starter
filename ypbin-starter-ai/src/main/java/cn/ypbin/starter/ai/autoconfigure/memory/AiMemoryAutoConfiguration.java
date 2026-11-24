@@ -42,7 +42,7 @@ import org.springframework.context.annotation.Import;
  */
 @AutoConfiguration
 @ConditionalOnProperty(prefix = AiProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
-@EnableConfigurationProperties(AiMemoryProperties.class)
+@EnableConfigurationProperties({AiMemoryProperties.class, AiProperties.class})
 @Import(AiMemoryAutoConfiguration.JdbcMemoryConfiguration.class)
 public class AiMemoryAutoConfiguration {
 

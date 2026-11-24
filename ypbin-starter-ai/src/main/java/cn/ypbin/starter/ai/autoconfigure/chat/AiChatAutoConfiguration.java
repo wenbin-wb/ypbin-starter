@@ -15,6 +15,7 @@
  */
 package cn.ypbin.starter.ai.autoconfigure.chat;
 
+import cn.ypbin.starter.ai.autoconfigure.AiProperties;
 import cn.ypbin.starter.ai.autoconfigure.memory.AiMemoryAutoConfiguration;
 import cn.ypbin.starter.ai.chat.AiChatService;
 import cn.ypbin.starter.ai.chat.AiModelConfigResolver;
@@ -96,7 +97,8 @@ import reactor.core.publisher.Hooks;
 })
 @ConditionalOnClass(ChatModel.class)
 @ConditionalOnProperty(prefix = AiChatProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
-@EnableConfigurationProperties(AiChatProperties.class)
+@ConditionalOnProperty(prefix = AiProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
+@EnableConfigurationProperties({AiChatProperties.class, AiProperties.class})
 public class AiChatAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(AiChatAutoConfiguration.class);

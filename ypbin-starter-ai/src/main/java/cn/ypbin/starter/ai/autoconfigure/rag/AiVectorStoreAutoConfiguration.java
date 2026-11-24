@@ -15,6 +15,7 @@
  */
 package cn.ypbin.starter.ai.autoconfigure.rag;
 
+import cn.ypbin.starter.ai.autoconfigure.AiProperties;
 import cn.ypbin.starter.ai.chat.AiEmbeddingConfigResolver;
 import cn.ypbin.starter.ai.rag.LazySimpleVectorStore;
 import org.slf4j.Logger;
@@ -46,6 +47,7 @@ import org.springframework.context.annotation.Bean;
 @AutoConfigureBefore(AiRagAutoConfiguration.class)
 @ConditionalOnClass(VectorStore.class)
 @ConditionalOnProperty(prefix = AiRagProperties.PREFIX, name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = AiProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(AiRagProperties.class)
 public class AiVectorStoreAutoConfiguration {
 

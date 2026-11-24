@@ -18,7 +18,15 @@ package cn.ypbin.starter.ai.autoconfigure;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * AI 全局配置项。
+ * AI 模块的**伞开关**配置（{@code ypbin.ai.enabled}）。
+ *
+ * <p>语义：关闭后 chat / rag / vector-store / memory / tool **全部**不装配——
+ * 它不是一个只影响某子模块的开关，也不与子模块开关叠加替代：
+ * {@code ypbin.ai.chat.enabled} / {@code ypbin.ai.rag.enabled} 只能在此基础上再收窄，
+ * 不能反过来打开伞开关已关闭的模块（每个自动装配都同时带两处条件）。</p>
+ *
+ * <p>用途：宿主想整体下线 AI 能力（例如未接入模型时的轻量部署）只配这一个键即可，
+ * 不必逐个记住子模块开关。</p>
  *
  * @author wenbin
  * @since 2026-08-15
@@ -28,7 +36,7 @@ public class AiProperties {
 
     public static final String PREFIX = "ypbin.ai";
 
-    /** 是否启用 AI 模块，默认开启 */
+    /** 是否启用 AI 模块（伞开关，默认开启；关闭后 chat/rag/vector-store/memory/tool 全部不装配） */
     private boolean enabled = true;
 
     public boolean isEnabled() {
