@@ -47,6 +47,7 @@ import org.springframework.cloud.gateway.event.RefreshRoutesEvent;
 import org.springframework.cloud.gateway.route.RouteDefinition;
 import org.springframework.cloud.gateway.route.RouteDefinitionLocator;
 import org.springframework.cloud.gateway.route.RouteDefinitionWriter;
+import org.springframework.cloud.gateway.support.NotFoundException;
 import org.springframework.util.ObjectUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -233,6 +234,23 @@ class NacosRouteInitializerApplyRoutesTest {
     }
 
     @Test
+    @DisplayName("★ 删除「非本存储管理」的 id（NotFoundException）不中止该批：其余 id 照删、事件照发")
+    void notFoundOnDeleteDoesNotAbortBatch() throws Exception {
+        store.seed(route("r1"), route("r2"));
+        // 静态 YAML / Discovery 路由：locator 看得到，写入侧存储里没有对应定义
+        store.exposeToLocatorOnly("static-yaml");
+
+        apply(routesJson("r3"));
+
+        assertThat(store.deletedIds()).as("存储内真实存在的旧路由照常删除").containsExactlyInAnyOrder("r1", "r2");
+        assertThat(store.operations).as("缺失 id 被识别为「已不存在」而非失败")
+            .contains("delete-missing:static-yaml");
+        assertThat(store.operations.getLast()).as("异常被吞掉后刷新事件必须照常发布")
+            .isEqualTo(EVENT_PREFIX + RefreshRoutesEvent.class.getName());
+        assertThat(store.routes.keySet()).containsExactly("r3");
+    }
+
+    @Test
     @DisplayName("★ 监听回调触发的二次应用同样是增量：delete 只在 save 之后")
     void listenerCallbackAppliesIncrementally() throws Exception {
         store.seed(route("r1"), route("r2"));
@@ -325,8 +343,15 @@ class NacosRouteInitializerApplyRoutesTest {
 
         private final Set<String> failOnSaveIds = new LinkedHashSet<>();
 
+        /** 仅由其它 locator 暴露、本存储不管理的路由 id（模拟静态 YAML / Discovery 路由）。 */
+        private final Set<String> locatorOnlyIds = new LinkedHashSet<>();
+
         /** 是否出现过「内存中一条路由都没有」的瞬间（旧 delete-all 实现会置位）。 */
         private boolean everEmpty;
+
+        void exposeToLocatorOnly(String... ids) {
+            locatorOnlyIds.addAll(List.of(ids));
+        }
 
         void seed(RouteDefinition... definitions) {
             for (RouteDefinition definition : definitions) {
@@ -350,11 +375,6 @@ class NacosRouteInitializerApplyRoutesTest {
         }
 
         @Override
-        public Flux<RouteDefinition> getRouteDefinitions() {
-            return Flux.fromIterable(new ArrayList<>(routes.values()));
-        }
-
-        @Override
         public Mono<Void> save(Mono<RouteDefinition> route) {
             return route.doOnNext(definition -> {
                 // 与真实 InMemoryRouteDefinitionRepository 同一契约：空 id（null / ""）直接拒绝，
@@ -372,11 +392,28 @@ class NacosRouteInitializerApplyRoutesTest {
         }
 
         @Override
+        public Flux<RouteDefinition> getRouteDefinitions() {
+            List<RouteDefinition> definitions = new ArrayList<>(routes.values());
+            for (String id : locatorOnlyIds) {
+                // 由其它 locator 提供的路由（静态 YAML / Discovery）：写入侧存储里没有同 id 定义
+                definitions.add(route(id));
+            }
+            return Flux.fromIterable(definitions);
+        }
+
+        @Override
         public Mono<Void> delete(Mono<String> routeId) {
-            return routeId.doOnNext(id -> {
+            return routeId.flatMap(id -> {
+                if (!routes.containsKey(id)) {
+                    // 与真实 InMemoryRouteDefinitionRepository 同一契约：删除不存在的 id 返回
+                    // Mono.error(NotFoundException)，未处理时会中止整条 Flux 链
+                    operations.add("delete-missing:" + id);
+                    return Mono.error(NotFoundException.create(true, "Unable to find RouteDefinition with id " + id));
+                }
                 routes.remove(id);
                 operations.add("delete:" + id);
                 everEmpty |= routes.isEmpty();
+                return Mono.empty();
             }).then();
         }
     }

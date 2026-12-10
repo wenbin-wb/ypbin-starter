@@ -32,6 +32,7 @@ import org.springframework.cloud.gateway.event.RefreshRoutesEvent;
 import org.springframework.cloud.gateway.route.RouteDefinition;
 import org.springframework.cloud.gateway.route.RouteDefinitionLocator;
 import org.springframework.cloud.gateway.route.RouteDefinitionWriter;
+import org.springframework.cloud.gateway.support.NotFoundException;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ApplicationEventPublisherAware;
 import org.springframework.util.ObjectUtils;
@@ -218,7 +219,17 @@ public class NacosRouteInitializer implements ApplicationRunner, ApplicationEven
                     .flatMap(rd -> routeDefinitionWriter.save(Mono.just(rd)))
                     .thenMany(Flux.fromIterable(oldRouteIds)
                         .filter(id -> !newRouteIds.contains(id))
-                        .flatMap(id -> routeDefinitionWriter.delete(Mono.just(id)))))
+                        // 「旧有新无」的 id 可能来自其它 RouteDefinitionLocator（静态 YAML / Discovery），
+                        // 写入侧存储里并没有同 id 的定义：Spring Cloud Gateway 的 InMemoryRouteDefinitionRepository
+                        // 对不存在的 id 返回 Mono.error(NotFoundException)，不吞掉就会中止整条 Flux 链，
+                        // 该批剩余 id 与 RefreshRoutesEvent 一起丢失（路由与配置长期不一致，issue #186）。
+                        // 语义上「要删的本来就已不存在」= 目标状态已达成，按成功处理。
+                        .flatMap(id -> routeDefinitionWriter.delete(Mono.just(id))
+                            .onErrorResume(NotFoundException.class, ex -> {
+                                log.debug("[ypbin-starter] 路由 {} 不在写入侧存储中（可能由静态 YAML/Discovery 提供），"
+                                    + "按「已不存在」跳过删除。", id);
+                                return Mono.empty();
+                            }))))
                 .then()
                 .block(Duration.ofSeconds(ROUTE_APPLY_TIMEOUT_SECONDS));
             ApplicationEventPublisher publisher = eventPublisher;
