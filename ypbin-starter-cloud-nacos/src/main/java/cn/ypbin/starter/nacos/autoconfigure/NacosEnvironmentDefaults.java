@@ -15,6 +15,7 @@
  */
 package cn.ypbin.starter.nacos.autoconfigure;
 
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -103,7 +104,7 @@ final class NacosEnvironmentDefaults {
         if (!StringUtils.hasText(value)) {
             return List.of();
         }
-        return java.util.Arrays.stream(value.split(","))
+        return Arrays.stream(value.split(","))
             .map(String::trim)
             .filter(StringUtils::hasText)
             .toList();
