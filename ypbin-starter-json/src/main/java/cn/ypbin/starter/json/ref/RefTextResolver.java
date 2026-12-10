@@ -20,6 +20,7 @@ import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -175,6 +176,23 @@ public class RefTextResolver {
                     return true;
                 }
             }
+            return false;
+        }
+        if (genericType instanceof TypeVariable<?> typeVariable) {
+            // 泛型响应体（R<T>、Page<T>）的字段类型是类型变量：不处理会被判成「不含 @RefText」，
+            // 整个响应体被剪枝，@RefText 永不翻译（issue #183 Bug A）
+            boolean unbounded = true;
+            for (Type bound : typeVariable.getBounds()) {
+                if (bound instanceof Class<?> boundClass && boundClass == Object.class) {
+                    // 无具体上界的 T：运行时可能是任何类型，静态判不了 ⇒ 必须按「可能含 @RefText」处理
+                    continue;
+                }
+                unbounded = false;
+                if (genericContainsRefText(bound, seen, cycleHit, depth + 1)) {
+                    return true;
+                }
+            }
+            return unbounded;
         }
         return false;
     }
@@ -238,8 +256,10 @@ public class RefTextResolver {
             RefText ref = field.getAnnotation(RefText.class);
             if (ref != null) {
                 idsByType.computeIfAbsent(ref.value(), k -> new LinkedHashSet<>()).add(value);
-            } else if (!isLeafType(field.getType()) || value instanceof Collection
+            } else if (!isLeafType(value.getClass()) || value instanceof Collection
                 || value instanceof Map || value.getClass().isArray()) {
+                // 用运行时类型而非字段声明类型判断叶子：R<T> 的 data 声明为 Object/T 时，
+                // 声明类型会被判成 JDK 叶子类型（java.lang.Object）而跳过整个业务对象（issue #183 Bug B）
                 collect(value, idsByType, visited, depth + 1);
             }
         }
