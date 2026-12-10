@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-06T12:36:14.565Z",
+  "generatedAt": "2026-12-10T04:01:42.023Z",
   "sourceRoot": "ypbin-starter",
   "methodology": [
     "扫描各模块 target/classes/META-INF/spring-configuration-metadata.json（spring-boot-configuration-processor 产物）",
@@ -13,9 +13,9 @@
   "summary": {
     "moduleCount": 41,
     "modulesWithConfigCount": 31,
-    "customPropertyCount": 413,
+    "customPropertyCount": 416,
     "standardHostPropertyCount": 40,
-    "totalEntryCount": 453,
+    "totalEntryCount": 456,
     "modulesWithoutMetadata": 11
   },
   "prefixIndex": [
@@ -11933,6 +11933,102 @@
         },
         {
           "module": "ypbin-starter-storage",
+          "key": "ypbin.storage.local[].allowed-extensions",
+          "type": "List<String>",
+          "defaultDefined": true,
+          "defaultValue": "new ArrayList<>()",
+          "required": false,
+          "requiredWhen": null,
+          "description": "允许上传的扩展名白名单（小写、不含点，如 {@code png}）。 <p>非空时<b>只放行</b>列出的扩展名（白名单优先于黑名单，无扩展名的文件同样被拒绝）； 为空时退回黑名单模式，内置拒绝可执行/脚本后缀。</p> /",
+          "allowedValues": [],
+          "enablement": "作为ypbin.storage.local 列表元素的字段配置。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
+              "line": 133
+            }
+          ],
+          "default": "new ArrayList<>()",
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
+              "line": 133
+            }
+          ],
+          "group": "ypbin.storage",
+          "deprecation": null
+        },
+        {
+          "module": "ypbin-starter-storage",
+          "key": "ypbin.storage.local[].blocked-extensions",
+          "type": "List<String>",
+          "defaultDefined": true,
+          "defaultValue": "new ArrayList<>()",
+          "required": false,
+          "requiredWhen": null,
+          "description": "额外拒绝的扩展名黑名单（小写、不含点）。 <p>语义是<b>追加</b>到内置拒绝集合（{@code jsp}/{@code php}/{@code sh}/{@code exe} 等）， 不能借此放行内置项；确需上传此类文件时用 {@link #allowedExtensions} 显式白名单。</p> /",
+          "allowedValues": [],
+          "enablement": "作为ypbin.storage.local 列表元素的字段配置。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
+              "line": 141
+            }
+          ],
+          "default": "new ArrayList<>()",
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
+              "line": 141
+            }
+          ],
+          "group": "ypbin.storage",
+          "deprecation": null
+        },
+        {
+          "module": "ypbin-starter-storage",
+          "key": "ypbin.storage.local[].tmp-dir",
+          "type": "String",
+          "defaultDefined": true,
+          "defaultValue": "\"\"",
+          "required": false,
+          "requiredWhen": null,
+          "description": "上传临时文件目录；为空表示与目标文件同目录（同一文件系统，移入为原子操作）。 <p>指向独立挂载点（如内存盘）时临时目录与存储根目录可能不在同一文件系统， 此时策略会自动回退为「复制到目标目录 + 原子改名」并输出 WARN，不会留下残缺文件。</p> /",
+          "allowedValues": [],
+          "enablement": "作为ypbin.storage.local 列表元素的字段配置。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
+              "line": 149
+            }
+          ],
+          "default": "\"\"",
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
+              "line": 149
+            }
+          ],
+          "group": "ypbin.storage",
+          "deprecation": null
+        },
+        {
+          "module": "ypbin-starter-storage",
           "key": "ypbin.storage.oss[].platform",
           "type": "String",
           "defaultDefined": false,
@@ -11947,7 +12043,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 172
+              "line": 220
             }
           ],
           "default": null,
@@ -11957,7 +12053,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 172
+              "line": 220
             }
           ],
           "group": "ypbin.storage",
@@ -11979,7 +12075,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 175
+              "line": 223
             }
           ],
           "default": "true",
@@ -11989,7 +12085,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 175
+              "line": 223
             }
           ],
           "group": "ypbin.storage",
@@ -12011,7 +12107,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 178
+              "line": 226
             }
           ],
           "default": null,
@@ -12021,7 +12117,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 178
+              "line": 226
             }
           ],
           "group": "ypbin.storage",
@@ -12043,7 +12139,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 181
+              "line": 229
             }
           ],
           "default": "\"us-east-1\"",
@@ -12053,7 +12149,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 181
+              "line": 229
             }
           ],
           "group": "ypbin.storage",
@@ -12078,7 +12174,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 184
+              "line": 232
             }
           ],
           "default": null,
@@ -12091,7 +12187,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 184
+              "line": 232
             }
           ],
           "group": "ypbin.storage",
@@ -12116,7 +12212,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 187
+              "line": 235
             }
           ],
           "default": null,
@@ -12129,7 +12225,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 187
+              "line": 235
             }
           ],
           "group": "ypbin.storage",
@@ -12151,7 +12247,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 190
+              "line": 238
             }
           ],
           "default": null,
@@ -12161,7 +12257,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 190
+              "line": 238
             }
           ],
           "group": "ypbin.storage",
@@ -12183,7 +12279,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 193
+              "line": 241
             }
           ],
           "default": "true",
@@ -12193,7 +12289,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 193
+              "line": 241
             }
           ],
           "group": "ypbin.storage",
@@ -12215,7 +12311,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 196
+              "line": 244
             }
           ],
           "default": "\"\"",
@@ -12225,7 +12321,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 196
+              "line": 244
             }
           ],
           "group": "ypbin.storage",
@@ -12247,7 +12343,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 199
+              "line": 247
             }
           ],
           "default": "30",
@@ -12257,7 +12353,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 199
+              "line": 247
             }
           ],
           "group": "ypbin.storage",
@@ -12279,7 +12375,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 202
+              "line": 250
             }
           ],
           "default": "10",
@@ -12289,7 +12385,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-storage/src/main/java/cn/ypbin/starter/storage/autoconfigure/StorageProperties.java",
-              "line": 202
+              "line": 250
             }
           ],
           "group": "ypbin.storage",
