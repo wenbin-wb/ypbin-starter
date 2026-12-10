@@ -109,6 +109,23 @@ public class TenantAutoConfiguration {
      * 仅在 context-propagation 在 classpath 时生效。
      */
     /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>issue #196 修复后该访问器由 {@link ContextPropagationConfiguration} 提供。本方法保留原签名
+     * 仅为公开 API 向后兼容：没有 {@code @Bean}，Spring 不会调用它；方法体内的
+     * {@link ContextRegistry} 只在显式调用时才解析。</p>
+     *
+     * @return 租户上下文访问器
+     * @deprecated 4.4.2 起由 {@link ContextPropagationConfiguration} 提供
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
+    public TenantThreadLocalAccessor tenantThreadLocalAccessor() {
+        TenantThreadLocalAccessor accessor = new TenantThreadLocalAccessor();
+        ContextRegistry.getInstance().registerThreadLocalAccessor(accessor);
+        return accessor;
+    }
+
+    /**
      * 仅当 context-propagation 与 ContextRegistry 都在 classpath 时装配 Reactor 跨线程租户透传。
      *
      * <p>用<b>类级</b>条件而不是把 {@code @ConditionalOnClass} 放在 {@code @Bean} 方法上（issue #196）：

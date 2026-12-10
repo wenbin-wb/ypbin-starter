@@ -100,6 +100,24 @@ public class InternalTokenGuardAutoConfiguration {
      * @return 拦截器注册配置
      */
     /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>issue #194 修复后 ENVELOPE 语义由 {@link WebMvcConfiguration} 提供（类级条件保证
+     * webmvc 缺席时整块跳过）。本方法保留原签名仅为公开 API 向后兼容：没有 {@code @Bean}，
+     * Spring 不会调用它。</p>
+     *
+     * @param properties 守卫配置
+     * @return 拦截器注册配置
+     * @deprecated 4.4.2 起由 {@link WebMvcConfiguration} 提供，直接调用不再参与自动装配
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
+    public InternalTokenGuardWebMvcConfigurer internalTokenGuardWebMvcConfigurer(
+            InternalTokenProperties properties) {
+        logEnabledPaths(properties);
+        return new InternalTokenGuardWebMvcConfigurer(properties);
+    }
+
+    /**
      * 仅当 spring-webmvc 在 classpath 时装配 ENVELOPE 语义（issue #194）。
      *
      * <p>用<b>类级</b>条件而不是把 {@code @ConditionalOnClass} 放在 {@code @Bean} 方法上：外层类只要

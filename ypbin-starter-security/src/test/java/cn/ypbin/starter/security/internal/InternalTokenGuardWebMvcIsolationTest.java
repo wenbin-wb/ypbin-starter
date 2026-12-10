@@ -51,6 +51,14 @@ class InternalTokenGuardWebMvcIsolationTest {
     }
 
     @Test
+    @DisplayName("公开 API 兼容方法仍可用（不注册 Bean，仅保留签名）")
+    void compatMethodShouldStillWork() {
+        InternalTokenProperties properties = new InternalTokenProperties();
+        assertThat(new InternalTokenGuardAutoConfiguration()
+            .internalTokenGuardWebMvcConfigurer(properties)).isNotNull();
+    }
+
+    @Test
     @DisplayName("webmvc 存在时 ENVELOPE 语义正常装配（回归）")
     void shouldRegisterWebMvcEnvelopeWhenWebMvcPresent() {
         runner.run(context -> {

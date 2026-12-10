@@ -56,6 +56,24 @@ public class I18nAutoConfiguration {
     }
 
     /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>issue #195 修复后 Locale 解析器由 {@link LocaleResolverConfiguration} 提供。本方法保留原签名
+     * 仅为公开 API 向后兼容：没有 {@code @Bean}，Spring 不会调用它。</p>
+     *
+     * @param properties 国际化配置
+     * @return Locale 解析器
+     * @deprecated 4.4.2 起由 {@link LocaleResolverConfiguration} 提供
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
+    public LocaleResolver localeResolver(I18nProperties properties) {
+        Locale defaultLocale = StringUtils.hasText(properties.getDefaultLocale())
+            ? Locale.forLanguageTag(properties.getDefaultLocale().replace('_', '-'))
+            : Locale.getDefault();
+        return new ParamHeaderLocaleResolver(properties.getParamName(), properties.getHeaderName(), defaultLocale);
+    }
+
+    /**
      * 仅 Servlet Web 应用且 classpath 存在 {@link LocaleResolver} 时装配 Locale 解析器。
      *
      * <p>用<b>类级</b>条件而不是把 {@code @ConditionalOnWebApplication} 放在 {@code @Bean} 方法上

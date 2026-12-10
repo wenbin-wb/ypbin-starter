@@ -56,6 +56,17 @@ class I18nAutoConfigurationTest {
     }
 
     @Test
+    @DisplayName("公开 API 兼容方法仍可用（含默认 Locale 与显式 Locale 两条分支）")
+    void compatMethodShouldStillWork() {
+        I18nAutoConfiguration config = new I18nAutoConfiguration();
+        I18nProperties defaults = new I18nProperties();
+        assertThat(config.localeResolver(defaults)).isNotNull();
+        I18nProperties explicit = new I18nProperties();
+        explicit.setDefaultLocale("zh_CN");
+        assertThat(config.localeResolver(explicit)).isNotNull();
+    }
+
+    @Test
     @DisplayName("LocaleResolver 缺席（纯 WebFlux）时自动配置不崩溃，且 Locale 解析器不装配（#195）")
     void shouldSkipLocaleResolverWhenWebMvcMissing() {
         runner.withClassLoader(new FilteredClassLoader(LocaleResolver.class))

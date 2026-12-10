@@ -48,6 +48,12 @@ class TenantContextPropagationIsolationTest {
     }
 
     @Test
+    @DisplayName("公开 API 兼容方法仍可用（注册到全局 ContextRegistry）")
+    void compatMethodShouldStillWork() {
+        assertThat(new TenantAutoConfiguration().tenantThreadLocalAccessor()).isNotNull();
+    }
+
+    @Test
     @DisplayName("ThreadLocalAccessor 存在时正常装配（回归）")
     void shouldRegisterAccessorWhenMicrometerPresent() {
         runner.run(context -> {
