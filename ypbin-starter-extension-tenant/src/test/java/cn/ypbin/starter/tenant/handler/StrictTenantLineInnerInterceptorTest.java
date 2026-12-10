@@ -244,6 +244,48 @@ class StrictTenantLineInnerInterceptorTest {
             .isInstanceOf(BusinessException.class);
     }
 
+    // ---------- 上游把 obj 恒传 null：参数对象必须从 beforePrepare 作用域取得（issue #181） ----------
+
+    @Test
+    void parameterObjectFromPrepareScopeShouldBeUsedWhenParentPassesNull() throws Exception {
+        Insert insert = (Insert) CCJSqlParserUtil.parse(
+            "INSERT INTO sys_order (id, tenant_id) VALUES (?, ?)");
+
+        // 复现上游真实调用形态：processInsert 的 obj 恒为 null，实体只在 beforePrepare 阶段可见
+        StrictTenantLineInnerInterceptor.executeWithParameterObject(new TenantEntity(1L),
+            () -> interceptor.rewriteInsert(insert, null));
+
+        assertThat(insert.getColumns()).extracting(Column::getColumnName)
+            .containsExactly("id", "tenant_id");
+    }
+
+    @Test
+    void parameterObjectFromPrepareScopeIsCheckedAgainstContext() throws Exception {
+        Insert insert = (Insert) CCJSqlParserUtil.parse(
+            "INSERT INTO sys_order (id, tenant_id) VALUES (?, ?)");
+
+        assertThatThrownBy(() -> StrictTenantLineInnerInterceptor.executeWithParameterObject(
+            new TenantEntity(2L), () -> interceptor.rewriteInsert(insert, null)))
+            .isInstanceOf(BusinessException.class)
+            .hasMessageContaining("不一致或无法校验");
+    }
+
+    @Test
+    void prepareScopeIsClearedAfterRewrite() throws Exception {
+        Insert insert = (Insert) CCJSqlParserUtil.parse(
+            "INSERT INTO sys_order (id, tenant_id) VALUES (?, ?)");
+
+        StrictTenantLineInnerInterceptor.executeWithParameterObject(new TenantEntity(1L),
+            () -> interceptor.rewriteInsert(insert, null));
+
+        // 作用域退出后必须清理，否则同线程后续语句会读到上一条语句的实体（线程池下串租户）
+        Insert next = (Insert) CCJSqlParserUtil.parse(
+            "INSERT INTO sys_order (id, tenant_id) VALUES (?, ?)");
+        assertThatThrownBy(() -> interceptor.rewriteInsert(next, null))
+            .isInstanceOf(BusinessException.class)
+            .hasMessageContaining("（无法校验）");
+    }
+
     private static Expression subSelectWhere(Expression expression) {
         Expression right = expression instanceof InExpression inExpression
             ? inExpression.getRightExpression()
