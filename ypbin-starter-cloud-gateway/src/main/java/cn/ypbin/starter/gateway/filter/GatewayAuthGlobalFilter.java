@@ -20,7 +20,9 @@ import cn.ypbin.starter.core.model.R;
 import cn.ypbin.starter.gateway.auth.GatewayAuthProvider;
 import cn.ypbin.starter.gateway.auth.GatewayAuthResult;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -28,9 +30,12 @@ import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.server.PathContainer;
+import org.springframework.http.server.RequestPath;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.util.UriUtils;
 import reactor.core.publisher.Mono;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -62,6 +67,9 @@ public class GatewayAuthGlobalFilter implements GlobalFilter, Ordered {
     /** 身份头签名标记值（为空表示不签发标记） */
     private final String trustedSourceToken;
 
+    /** 路径分隔符（规范化与匹配共用同一字面量）。 */
+    private static final String PATH_SEPARATOR = "/";
+
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
 
     public GatewayAuthGlobalFilter(GatewayAuthProvider authProvider, ObjectMapper objectMapper,
@@ -75,12 +83,67 @@ public class GatewayAuthGlobalFilter implements GlobalFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        String path = exchange.getRequest().getPath().pathWithinApplication().value();
-        if (excludePaths.stream().anyMatch(pattern -> pathMatcher.match(pattern, path))) {
+        // 白名单必须用「规范化后」的路径判定：原始路径里的 %2E%2E、矩阵参数、双斜杠都能让
+        // 前缀匹配命中 /api/**，而下游容器解码后真实访问的是 /admin/...（issue #187 越权绕过）。
+        String path = whitelistCandidatePath(exchange.getRequest().getPath());
+        if (path != null && excludePaths.stream().anyMatch(pattern -> pathMatcher.match(pattern, path))) {
             return filterExcludedPath(exchange, chain);
         }
         return authProvider.authenticate(exchange)
+            // 认证器返回空 Mono 时不得让请求悬挂在链外：按「未认证」拒绝，宁可拒绝也不静默放行
+            .switchIfEmpty(Mono.fromSupplier(() -> GatewayAuthResult.failure("认证器未返回结果，按拒绝处理")))
             .flatMap(result -> handleAuthResult(exchange, chain, result));
+    }
+
+    /**
+     * 计算用于白名单匹配的规范化路径。
+     *
+     * <p>处理内容：逐段百分号解码（解码后含 {@code /} 或 {@code \} 即视为改变段边界，返回
+     * {@code null}）、丢弃矩阵参数（{@code ;x=y}）、折叠 {@code .} 与 {@code ..}、消除重复分隔符。
+     * 返回 {@code null} 表示路径不可信，<strong>不得命中任何白名单</strong>（fail-closed，
+     * 后续照常走鉴权）。</p>
+     *
+     * <p>包级可见：生产路径由 {@link #filter} 调用，测试直接断言规范化结果，
+     * 避免经 mock 请求构造时被二次编码干扰。</p>
+     *
+     * @param requestPath 请求路径（已由框架切成段）
+     * @return 规范化路径；不可信时为 {@code null}
+     */
+    @Nullable
+    static String whitelistCandidatePath(RequestPath requestPath) {
+        List<String> segments = new ArrayList<>();
+        for (PathContainer.Element element : requestPath.pathWithinApplication().elements()) {
+            if (!(element instanceof PathContainer.PathSegment segment)) {
+                continue;
+            }
+            String decoded;
+            try {
+                decoded = UriUtils.decode(segment.value(), StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException ex) {
+                // 非法百分号编码（如 %ZZ）：路径无法可靠解释，直接判定为不可信
+                return null;
+            }
+            int matrix = decoded.indexOf(';');
+            if (matrix >= 0) {
+                // 矩阵参数（/health;x=y）不参与路径语义：PathSegment#value() 仍带 ;x=y
+                decoded = decoded.substring(0, matrix);
+            }
+            if (decoded.indexOf('/') >= 0 || decoded.indexOf('\\') >= 0) {
+                // %2F / %5C：解码后多出段边界，白名单前缀匹配会被下游解码后的真实路径穿越
+                return null;
+            }
+            if (".".equals(decoded)) {
+                continue;
+            }
+            if ("..".equals(decoded)) {
+                if (!segments.isEmpty()) {
+                    segments.remove(segments.size() - 1);
+                }
+                continue;
+            }
+            segments.add(decoded);
+        }
+        return PATH_SEPARATOR + String.join(PATH_SEPARATOR, segments);
     }
 
     /**
@@ -99,6 +162,7 @@ public class GatewayAuthGlobalFilter implements GlobalFilter, Ordered {
         }
         return Mono.defer(() -> authProvider.authenticate(exchange))
             .onErrorResume(ex -> Mono.just(GatewayAuthResult.failure("身份识别异常，按匿名放行")))
+            .switchIfEmpty(Mono.fromSupplier(() -> GatewayAuthResult.failure("认证器未返回结果，按匿名放行")))
             .flatMap(result -> result.isAuthenticated()
                 ? chain.filter(withTrustedHeaders(exchange, result))
                 : chain.filter(exchange));

@@ -59,8 +59,24 @@ public class LoadBalancerAutoConfiguration {
         return new VersionServiceInstanceChooser(properties);
     }
 
-    @Bean
-    @ConditionalOnMissingBean
+    /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>issue #184 修复后客户端作用域负载均衡器由
+     * {@link LoadBalancerClientScopedConfiguration} 提供（只在按客户端名隔离的子 context 生效）。
+     * 本方法保留原签名仅为满足公开 API 向后兼容门禁：它<strong>没有</strong> {@code @Bean}，
+     * Spring 不会调用它，因此不会把「客户端名为 null」的实例装进根 context。宿主若曾直接调用
+     * 本方法构造负载均衡器，行为与 4.4.x 一致（仍可工作，但拿不到子 context 的实例清单）。</p>
+     *
+     * @param environment 环境（取当前客户端名）
+     * @param loadBalancerClientFactory 负载均衡客户端工厂
+     * @param requestContextResolver 版本请求上下文解析器
+     * @param chooser 实例选择器
+     * @return 版本灰度负载均衡器
+     * @deprecated 4.4.2 起由 {@link LoadBalancerClientScopedConfiguration} 在客户端子 context 提供；
+     *     直接调用本方法构造的实例工作在根 context 语义下，不应再作为装配来源
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
     public ReactorLoadBalancer<ServiceInstance> reactorServiceInstanceLoadBalancer(
         Environment environment,
         LoadBalancerClientFactory loadBalancerClientFactory,
@@ -76,6 +92,6 @@ public class LoadBalancerAutoConfiguration {
     @ConditionalOnMissingBean(name = "ypbinLoadBalancerClientSpecification")
     public LoadBalancerClientSpecification ypbinLoadBalancerClientSpecification() {
         return new LoadBalancerClientSpecification(
-            "default.ypbinLoadBalancerConfiguration", new Class[] {LoadBalancerAutoConfiguration.class});
+            "default.ypbinLoadBalancerConfiguration", new Class[] {LoadBalancerClientScopedConfiguration.class});
     }
 }
