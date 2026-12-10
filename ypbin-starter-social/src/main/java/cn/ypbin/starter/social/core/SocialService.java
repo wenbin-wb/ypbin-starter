@@ -29,9 +29,11 @@ import me.zhyd.oauth.utils.AuthStateUtils;
  * <p>按平台标识（source）从 {@link SocialRequestRegistry} 动态查找对应的 JustAuth {@link AuthRequest}：
  * 生成授权跳转地址、处理回调换取用户信息。</p>
  *
- * <p><b>state 必须闭环</b>：{@link #authorizeUrl} 生成的 state 登记到 {@link SocialStateStore}，
- * {@link #login} 先一次性校验再换取用户信息。不校验 state 等于允许 login CSRF（攻击者把自己的
- * 第三方授权回调用受害者会话重放，从而把受害者账号绑定到攻击者身份）。</p>
+ * <p><b>state 必须闭环且与平台绑定</b>：{@link #authorizeUrl} 生成的 state 连同发起平台一起登记到
+ * {@link SocialStateStore}，{@link #login} 先按「回调平台 + state」一次性校验再换取用户信息。
+ * 不校验 state 等于允许 login CSRF（攻击者把自己的第三方授权回调用受害者会话重放，从而把受害者账号
+ * 绑定到攻击者身份）；只校验 state 而不绑定平台时，为 A 平台流程签发的 state 可在 B 平台回调中通过，
+ * 使 CSRF 令牌的作用域大于实际流程。</p>
  *
  * @author wenbin
  * @since 2026-08-08
@@ -80,14 +82,14 @@ public class SocialService {
     public String authorizeUrl(String source) {
         AuthRequest request = require(source);
         String state = AuthStateUtils.createState();
-        stateStore.save(state);
+        stateStore.save(source, state);
         return request.authorize(state);
     }
 
     /**
      * 处理授权回调，换取第三方用户信息。
      *
-     * <p>先校验 state（一次性消费），无效/过期/重放一律拒绝，<b>不消耗</b>第三方 code。</p>
+     * <p>先按「平台 + state」校验（一次性消费），无效/过期/跨平台重放一律拒绝，<b>不消耗</b>第三方 code。</p>
      *
      * @param source   平台标识
      * @param callback 回调参数（code / state 等）
@@ -95,7 +97,7 @@ public class SocialService {
      */
     public AuthUser login(String source, AuthCallback callback) {
         String state = callback.getState();
-        if (!stateStore.consume(state)) {
+        if (!stateStore.consume(source, state)) {
             throw new SocialException("授权 state 无效或已过期，请重新发起登录");
         }
         AuthResponse<AuthUser> response = require(source).login(callback);
