@@ -18,7 +18,9 @@ package cn.ypbin.starter.log.aspect;
 import cn.ypbin.starter.core.blocklist.ClientIpResolver;
 import cn.ypbin.starter.core.util.LogSanitizer;
 import cn.ypbin.starter.log.autoconfigure.AccessLogProperties;
+import cn.ypbin.starter.log.support.InternalTokenHeaders;
 import cn.ypbin.starter.log.support.LogPayloadSupport;
+import cn.ypbin.starter.log.support.LogValueMasker;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -40,10 +42,7 @@ import org.springframework.util.AntPathMatcher;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 全量访问日志切面（分块日志）。
@@ -51,6 +50,17 @@ import tools.jackson.databind.node.ObjectNode;
  * <p>环绕拦截控制器方法，打印请求/响应分块日志：方法/URI/参数（JSON）、逐请求头（敏感头掩码）、
  * IP、响应体、耗时。与基于 {@code @Log} 注解的操作日志互补：后者精准采集业务操作（可落库），
  * 前者是调试友好的全量请求流水（打印到日志）。切面能拿到方法返回值，故可输出 {@code ===Result===}。</p>
+ *
+ * <p><strong>脱敏口径</strong>（日志外泄即凭据泄露，三条链路各自堵口，缺一即漏）：</p>
+ * <ul>
+ *   <li><strong>参数/响应体</strong>：序列化前先过 {@link LogValueMasker}。Jackson 掩码扩展
+ *       （{@code LogMaskModule}）只认 Bean 属性，{@code Map<String, Object>} 里的 {@code password}/
+ *       {@code token} 键、以及 {@code char[]} 形态的口令原本会被明文打印；</li>
+ *   <li><strong>请求头</strong>：{@link InternalTokenHeaders} 名单内的内部令牌头（{@code X-Gateway-Signed}、
+ *       {@code X-Internal-Token}）<strong>整条不记录</strong>；其余头按 {@code ypbin.log.access.mask-headers}
+ *       关键字掩码值；</li>
+ *   <li><strong>失败处理</strong>：脱敏/序列化异常时打印带堆栈的 WARN 并省略该块，绝不回退输出原文。</li>
+ * </ul>
  *
  * <p>不标注 {@code @Component}，由 {@code AccessLogAutoConfiguration} 的 {@code @Bean} 方法创建，
  * 便于 {@code @ConditionalOnMissingBean} 覆盖（同 {@code LogAspect} 的注册方式）。</p>
@@ -66,16 +76,16 @@ public class AccessLogAspect {
     /** 响应体日志最大字符数，超出截断（避免大响应体撑爆日志文件） */
     private static final int MAX_RESULT_LENGTH = 2000;
 
+    /**
+     * 脱敏失败时的占位文本。
+     *
+     * <p>刻意保留 {@code mask failed} 字样：这里原本有内容却没了，必须在日志里显式可见，
+     * 否则「以为脱敏了、实际整块没写」与「脱敏正常」在日志上无法区分。绝不回退输出原文。</p>
+     */
+    private static final String MASK_FAILED_PLACEHOLDER = "****** (mask failed)";
+
     /** 兼容旧构造：不信任任何转发头，仅记录直连地址。 */
     private static final ClientIpResolver DEFAULT_CLIENT_IP_RESOLVER = new ClientIpResolver(List.of());
-
-    /** 参数/响应体里必须脱敏的键名（小写包含匹配），与请求头脱敏口径分开维护。 */
-    private static final List<String> SENSITIVE_PAYLOAD_KEYS = List.of(
-        "password", "passwd", "pwd", "token", "secret", "credential", "authorization",
-        "apikey", "accesskey", "privatekey", "signature", "signed");
-
-    /** 脱敏后的占位值（与请求头掩码保持一致，便于日志检索同一口径）。 */
-    private static final String MASKED_VALUE = "******";
 
     private final ObjectMapper objectMapper;
     private final AccessLogProperties properties;
@@ -124,6 +134,11 @@ public class AccessLogAspect {
             LogSanitizer.sanitize(buildParams(point)));
         log.info("===Headers===");
         for (Map.Entry<String, String> header : resolveHeaders(request).entrySet()) {
+            if (InternalTokenHeaders.isInternalTokenHeader(header.getKey())) {
+                // 内部令牌头整条不记录（连头名也不打）：值就是服务间凭据，进日志等于把内部令牌
+                // 交给任何能看日志的人；名单见 InternalTokenHeaders，头名由配置覆盖时需同步登记
+                continue;
+            }
             log.info("  {}: {}", LogSanitizer.sanitize(header.getKey()),
                 LogSanitizer.sanitize(maskIfSensitive(header.getKey(), header.getValue())));
         }
@@ -170,10 +185,25 @@ public class AccessLogAspect {
      * 序列化方法入参为参数名 → 值的 JSON（如 {@code {"current":1,"size":10}}），剔除无法序列化的特殊参数
      * （Servlet 请求响应、文件上传等）。参数名不可得时单参数直序列化、多参数序列化为数组。
      *
+     * <p>值在序列化<strong>之前</strong>按名字过 {@link LogValueMasker}：{@code Map<String, Object>} 参数
+     * 里的 {@code password}/{@code token}/{@code accessToken} 等键、嵌套 Map/集合/数组里的同名键、
+     * 以及 {@code char[]} 形态的口令一律变为掩码，不会以明文进日志。</p>
+     *
      * @param point 连接点
      * @return JSON 字符串；无入参或全部被过滤时返回 {@code {}}
      */
     String buildParams(ProceedingJoinPoint point) {
+        try {
+            return serializeParams(point);
+        } catch (RuntimeException e) {
+            // 脱敏链路上的异常必须可见：否则「脱敏失败」与「脱敏成功」在日志上长得一样。
+            // 同时绝不回退输出原文，也不让打日志把业务请求打挂（访问日志是旁路能力）
+            log.warn("[ypbin-starter] 访问日志参数脱敏失败，参数块已省略（不输出原文）", e);
+            return MASK_FAILED_PLACEHOLDER;
+        }
+    }
+
+    private String serializeParams(ProceedingJoinPoint point) {
         MethodSignature signature = (MethodSignature) point.getSignature();
         String[] names = signature.getParameterNames();
         List<Object> loggable = Arrays.stream(point.getArgs()).filter(LogPayloadSupport::isLoggable).toList();
@@ -183,19 +213,19 @@ public class AccessLogAspect {
         if (names == null || names.length == 0) {
             // 参数名不可得：单参直序列化 / 多参序列化为数组
             Object target = loggable.size() == 1 ? loggable.getFirst() : loggable;
-            String json = serialize(target);
-            return json == null ? "{}" : maskSensitivePayload(json);
+            String json = serialize(LogValueMasker.maskValue(target));
+            return json == null ? "{}" : json;
         }
-        Map<String, Object> params = new LinkedHashMap<>();
+        Map<String, @Nullable Object> params = new LinkedHashMap<>();
         Object[] args = point.getArgs();
         for (int i = 0; i < args.length; i++) {
             if (LogPayloadSupport.isLoggable(args[i])) {
-                params.put(i < names.length ? names[i] : "arg" + i, args[i]);
+                String name = i < names.length ? names[i] : "arg" + i;
+                params.put(name, LogValueMasker.mask(name, args[i]));
             }
         }
         String json = serialize(params);
-        // issue #201：Map/嵌套对象里的 password、token 等键必须脱敏，否则日志外泄即凭据泄露
-        return json == null ? "{}" : maskSensitivePayload(json);
+        return json == null ? "{}" : json;
     }
 
     /**
@@ -253,8 +283,14 @@ public class AccessLogAspect {
      */
     @Nullable
     private String serializeResult(Object result) {
-        String summary = summarize(result);
-        return summary != null ? summary : truncate(serialize(result));
+        try {
+            String summary = summarize(result);
+            return summary != null ? summary : truncate(serialize(LogValueMasker.maskValue(result)));
+        } catch (RuntimeException e) {
+            // 与参数块同一口径：失败必须可见，且不输出原文（响应体同样可能携带 token）
+            log.warn("[ypbin-starter] 访问日志响应体脱敏失败，响应内容已省略（不输出原文）", e);
+            return MASK_FAILED_PLACEHOLDER;
+        }
     }
 
     /**
@@ -304,71 +340,8 @@ public class AccessLogAspect {
      * @param value 待序列化对象
      * @return JSON 字符串或 null
      */
-    /**
-     * 按键名脱敏 JSON 文本中的敏感值（issue #201）。
-     *
-     * <p>递归处理对象与数组：键名小写包含 {@link #SENSITIVE_PAYLOAD_KEYS} 任一项时值替换为掩码，
-     * 嵌套层级同样生效。解析失败时<strong>不静默输出原文</strong>：改为整体丢弃参数内容并记 WARN，
-     * 避免"脱敏失败但仍打出凭据"。</p>
-     *
-     * @param json 已序列化的 JSON 文本
-     * @return 脱敏后的 JSON 文本；解析失败时为 {@code {}} 占位
-     */
-    private String maskSensitivePayload(String json) {
-        try {
-            JsonNode root = objectMapper.readTree(json);
-            maskNode(root);
-            return objectMapper.writeValueAsString(root);
-        } catch (Exception e) {
-            log.warn("[ypbin-starter] 访问日志参数脱敏失败，已丢弃该段参数内容以防凭据泄露：{}", e.getMessage(), e);
-            return "{}";
-        }
-    }
-
-    /**
-     * 递归脱敏 JSON 节点。
-     *
-     * @param node 节点
-     */
-    private static void maskNode(@Nullable JsonNode node) {
-        if (node == null) {
-            return;
-        }
-        if (node instanceof ObjectNode objectNode) {
-            for (String name : List.copyOf(objectNode.propertyNames())) {
-                if (isSensitiveKey(name)) {
-                    objectNode.put(name, MASKED_VALUE);
-                } else {
-                    maskNode(objectNode.get(name));
-                }
-            }
-            return;
-        }
-        if (node instanceof ArrayNode arrayNode) {
-            for (JsonNode child : arrayNode) {
-                maskNode(child);
-            }
-        }
-    }
-
-    /**
-     * 键名是否属于敏感键。
-     *
-     * @param name 键名
-     * @return 是否敏感
-     */
-    private static boolean isSensitiveKey(String name) {
-        String lower = name.toLowerCase(Locale.ROOT);
-        for (String sensitive : SENSITIVE_PAYLOAD_KEYS) {
-            if (lower.contains(sensitive)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     @Nullable
-    private String serialize(Object value) {
+    private String serialize(@Nullable Object value) {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception e) {

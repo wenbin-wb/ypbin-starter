@@ -26,7 +26,12 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import cn.ypbin.starter.core.blocklist.ClientIpResolver;
 import cn.ypbin.starter.log.autoconfigure.AccessLogProperties;
+import java.util.AbstractList;
+import java.util.AbstractMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
@@ -317,5 +322,158 @@ class AccessLogAspectTest {
 
         assertThat(capturedLog()).contains("\"password\":\"******\"");
         assertThat(capturedLog()).doesNotContain("s3cret");
+    }
+
+    @Test
+    void buildParams_shouldMaskSensitiveKeysInMapParam() {
+        Map<String, Object> form = new LinkedHashMap<>();
+        form.put("username", "tom");
+        form.put("password", "s3cret");
+        form.put("accessToken", "tok-123");
+        form.put("nested", Map.of("refreshToken", "refresh-secret"));
+        form.put("items", List.of(Map.of("credential", "cred-secret")));
+        ProceedingJoinPoint point = mock(ProceedingJoinPoint.class);
+        MethodSignature signature = mock(MethodSignature.class);
+        when(point.getSignature()).thenReturn(signature);
+        when(signature.getParameterNames()).thenReturn(new String[] {"form"});
+        when(point.getArgs()).thenReturn(new Object[] {form});
+
+        String json = aspect().buildParams(point);
+
+        assertThat(json).contains("\"username\":\"tom\"")
+            .contains("\"password\":\"******\"")
+            .contains("\"accessToken\":\"******\"")
+            .contains("\"refreshToken\":\"******\"")
+            .contains("\"credential\":\"******\"")
+            .doesNotContain("s3cret")
+            .doesNotContain("tok-123")
+            .doesNotContain("refresh-secret")
+            .doesNotContain("cred-secret");
+    }
+
+    @Test
+    void buildParams_shouldMaskCharArrayPasswordInMapParam() {
+        Map<String, Object> form = new LinkedHashMap<>();
+        form.put("password", new char[] {'s', '3', 'c', 'r', 'e', 't'});
+        ProceedingJoinPoint point = mock(ProceedingJoinPoint.class);
+        MethodSignature signature = mock(MethodSignature.class);
+        when(point.getSignature()).thenReturn(signature);
+        when(signature.getParameterNames()).thenReturn(new String[] {"form"});
+        when(point.getArgs()).thenReturn(new Object[] {form});
+
+        String json = aspect().buildParams(point);
+
+        assertThat(json).isEqualTo("{\"form\":{\"password\":\"******\"}}");
+    }
+
+    @Test
+    void buildParams_shouldMaskSensitiveKeysWithoutParameterNames() {
+        Map<String, Object> form = new LinkedHashMap<>();
+        form.put("name", "tom");
+        form.put("password", "s3cret");
+        ProceedingJoinPoint point = mock(ProceedingJoinPoint.class);
+        MethodSignature signature = mock(MethodSignature.class);
+        when(point.getSignature()).thenReturn(signature);
+        when(signature.getParameterNames()).thenReturn(null);
+        when(point.getArgs()).thenReturn(new Object[] {form});
+
+        String json = aspect().buildParams(point);
+
+        assertThat(json).contains("\"name\":\"tom\"")
+            .contains("\"password\":\"******\"")
+            .doesNotContain("s3cret");
+    }
+
+    @Test
+    void buildParams_shouldOmitParamsWhenMaskingFails() {
+        Map<String, Object> exploding = new AbstractMap<>() {
+            @Override
+            public Set<Map.Entry<String, Object>> entrySet() {
+                throw new IllegalStateException("mask-boom");
+            }
+        };
+        ProceedingJoinPoint point = mock(ProceedingJoinPoint.class);
+        MethodSignature signature = mock(MethodSignature.class);
+        when(point.getSignature()).thenReturn(signature);
+        when(signature.getParameterNames()).thenReturn(new String[] {"form"});
+        when(point.getArgs()).thenReturn(new Object[] {exploding});
+
+        String json = aspect().buildParams(point);
+
+        // 脱敏失败必须可见（带堆栈的 WARN），且绝不能回退输出原文
+        assertThat(json).isEqualTo("****** (mask failed)");
+        assertThat(capturedLog()).contains("参数脱敏失败");
+    }
+
+    @Test
+    void around_shouldNotLogInternalTokenHeaders() throws Throwable {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/orders");
+        request.addHeader("X-Gateway-Signed", "internal-signed-token");
+        request.addHeader("X-Internal-Token", "internal-call-token");
+        request.addHeader("X-Trace-Id", "trace-1");
+        setRequest(request);
+
+        aspect().around(point());
+
+        // 内部令牌头连头名都不出现在日志文本里（值即服务间凭据）
+        assertThat(capturedLog())
+            .doesNotContain("X-Gateway-Signed")
+            .doesNotContain("internal-signed-token")
+            .doesNotContain("X-Internal-Token")
+            .doesNotContain("internal-call-token")
+            .contains("  X-Trace-Id: trace-1");
+    }
+
+    @Test
+    void around_shouldMaskSensitiveKeysInMapResult() throws Throwable {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/login");
+        setRequest(request);
+        ProceedingJoinPoint point = mock(ProceedingJoinPoint.class);
+        MethodSignature signature = mock(MethodSignature.class);
+        when(point.getSignature()).thenReturn(signature);
+        when(signature.getParameterNames()).thenReturn(new String[0]);
+        doReturn(AccessLogAspectTest.class).when(signature).getDeclaringType();
+        when(signature.getName()).thenReturn("login");
+        when(point.getArgs()).thenReturn(new Object[0]);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("userName", "tom");
+        body.put("token", "tok-123");
+        when(point.proceed()).thenReturn(body);
+
+        aspect().around(point);
+
+        assertThat(capturedLog()).contains("\"userName\":\"tom\"")
+            .contains("\"token\":\"******\"")
+            .doesNotContain("tok-123");
+    }
+
+    @Test
+    void around_shouldOmitResultWhenMaskingFails() throws Throwable {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/login");
+        setRequest(request);
+        List<Object> exploding = new AbstractList<>() {
+            @Override
+            public Object get(int index) {
+                throw new IllegalStateException("result-mask-boom");
+            }
+
+            @Override
+            public int size() {
+                return 1;
+            }
+        };
+        ProceedingJoinPoint point = mock(ProceedingJoinPoint.class);
+        MethodSignature signature = mock(MethodSignature.class);
+        when(point.getSignature()).thenReturn(signature);
+        when(signature.getParameterNames()).thenReturn(new String[0]);
+        doReturn(AccessLogAspectTest.class).when(signature).getDeclaringType();
+        when(signature.getName()).thenReturn("login");
+        when(point.getArgs()).thenReturn(new Object[0]);
+        when(point.proceed()).thenReturn(exploding);
+
+        aspect().around(point);
+
+        assertThat(capturedLog()).contains("===Result===  ****** (mask failed)")
+            .contains("响应体脱敏失败");
     }
 }

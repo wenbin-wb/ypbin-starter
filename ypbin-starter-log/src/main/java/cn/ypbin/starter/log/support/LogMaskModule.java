@@ -61,11 +61,10 @@ public class LogMaskModule extends SimpleModule {
      */
     private static final class MaskSerializer extends ValueSerializer<Object> {
 
-        private static final String MASK = "******";
-
         @Override
         public void serialize(Object value, JsonGenerator gen, SerializationContext ctxt) {
-            gen.writeString(MASK);
+            // 掩码文本统一取 LogValueMasker.MASK：Bean 字段与 Map 键两条链路输出必须一致，否则检索/告警口径分叉
+            gen.writeString(LogValueMasker.MASK);
         }
     }
 }
