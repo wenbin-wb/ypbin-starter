@@ -17,7 +17,6 @@ package cn.ypbin.starter.nacos.autoconfigure;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,10 +29,18 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.util.StringUtils;
 
 /**
- * Nacos 启动默认属性注入器。
+ * Nacos 启动默认属性注入器（<b>早期阶段</b>：ConfigData 之前）。
  *
- * <p>采用 Spring Boot 标准 {@link EnvironmentPostProcessor}，在 ConfigData 加载前注入 Nacos 相关默认值。
- * 所有默认值以最低优先级追加，不覆盖命令行、环境变量、application.yml 等显式配置。</p>
+ * <p>只负责两件「必须在 application.yml 之前」的事：</p>
+ * <ul>
+ *     <li>{@code spring.profiles.default}：ConfigData 用它决定加载哪些 profile 文档；</li>
+ *     <li>{@code spring.config.import}：ConfigData 必须看到它才会导入 Nacos 配置。</li>
+ * </ul>
+ *
+ * <p>其余默认值（日志、管理端点、bean 覆盖、{@code info.*}）与 profile 合法性校验移到
+ * {@link NacosLateEnvironmentPostProcessor}（ConfigData 之后）——早期阶段 application.yml 尚未加载，
+ * 那时写默认值只能读到系统属性/环境变量，宿主在 yml 里配置的同名项会被这里的默认值「抢先」，
+ * 表现为「配了也不生效」（issue #185）。</p>
  *
  * @author wenbin
  * @since 2026-07-31
@@ -42,13 +49,9 @@ public class NacosEnvironmentPostProcessor implements EnvironmentPostProcessor, 
 
     private static final String PROPERTY_SOURCE_NAME = "ypbinNacosDefaults";
 
-    private static final List<String> PRESET_PROFILES = List.of("dev", "test", "prod");
-
     private static final String SPRING_CONFIG_IMPORT = "spring.config.import";
 
     private static final String SPRING_APPLICATION_NAME = "spring.application.name";
-
-    private static final String SPRING_PROFILES_ACTIVE = "spring.profiles.active";
 
     private static final String SPRING_PROFILES_DEFAULT = "spring.profiles.default";
 
@@ -59,62 +62,25 @@ public class NacosEnvironmentPostProcessor implements EnvironmentPostProcessor, 
         if (environment.getPropertySources().contains(PROPERTY_SOURCE_NAME)) {
             return;
         }
-        if (!getBoolean(environment, "enabled", true)) {
+        if (!NacosEnvironmentDefaults.getBoolean(environment, "enabled", true)) {
             return;
         }
-        validatePresetProfiles(environment);
 
         Map<String, Object> defaults = new HashMap<>();
-        addApplicationInfo(environment, defaults);
         addDefaultProfile(environment, defaults);
         addNacosConfigImport(environment, defaults);
-        addIfAbsent(environment, defaults, "nacos.logging.default.config.enabled",
-            String.valueOf(getBoolean(environment, "logging-default-config-enabled", false)));
-        addIfAbsent(environment, defaults, "management.info.process.enabled",
-            String.valueOf(getBoolean(environment, "management-info-process-enabled", true)));
-        addIfAbsent(environment, defaults, "spring.main.allow-bean-definition-overriding",
-            String.valueOf(getBoolean(environment, "bean-definition-overriding-enabled", false)));
-
         if (!defaults.isEmpty()) {
             environment.getPropertySources().addLast(new MapPropertySource(PROPERTY_SOURCE_NAME, defaults));
         }
     }
 
-    private void validatePresetProfiles(ConfigurableEnvironment environment) {
-        if (!getBoolean(environment, "fail-on-multiple-preset-profiles", true)) {
-            return;
-        }
-        Set<String> activeProfiles = activeProfiles(environment);
-        List<String> matched = activeProfiles.stream()
-            .filter(PRESET_PROFILES::contains)
-            .toList();
-        if (matched.size() > 1) {
-            throw new IllegalStateException("只能同时激活 dev/test/prod 中的一个环境，当前为：" + matched);
-        }
-    }
-
-    private void addApplicationInfo(ConfigurableEnvironment environment, Map<String, Object> defaults) {
-        String applicationName = getString(environment, "application-name", null);
-        if (StringUtils.hasText(applicationName)) {
-            addIfAbsent(environment, defaults, SPRING_APPLICATION_NAME, applicationName.trim());
-            addIfAbsent(environment, defaults, "info.desc", applicationName.trim());
-        }
-        String description = getString(environment, "application-description", null);
-        if (StringUtils.hasText(description)) {
-            addIfAbsent(environment, defaults, "info.desc", description.trim());
-        }
-        String serviceVersion = getString(environment, "service-version", null);
-        if (StringUtils.hasText(serviceVersion)) {
-            addIfAbsent(environment, defaults, "info.version", serviceVersion.trim());
-        }
-    }
-
     private void addDefaultProfile(ConfigurableEnvironment environment, Map<String, Object> defaults) {
-        if (!getBoolean(environment, "default-profile-enabled", true)) {
+        if (!NacosEnvironmentDefaults.getBoolean(environment, "default-profile-enabled", true)) {
             return;
         }
-        if (activeProfiles(environment).isEmpty() && !environment.containsProperty(SPRING_PROFILES_DEFAULT)) {
-            String defaultProfile = getString(environment, "default-profile", "dev");
+        if (NacosEnvironmentDefaults.activeProfiles(environment).isEmpty()
+                && !environment.containsProperty(SPRING_PROFILES_DEFAULT)) {
+            String defaultProfile = NacosEnvironmentDefaults.getString(environment, "default-profile", "dev");
             if (StringUtils.hasText(defaultProfile)) {
                 defaults.put(SPRING_PROFILES_DEFAULT, defaultProfile.trim());
             }
@@ -122,25 +88,25 @@ public class NacosEnvironmentPostProcessor implements EnvironmentPostProcessor, 
     }
 
     private void addNacosConfigImport(ConfigurableEnvironment environment, Map<String, Object> defaults) {
-        if (!getBoolean(environment, "config-import-enabled", true)) {
+        if (!NacosEnvironmentDefaults.getBoolean(environment, "config-import-enabled", true)) {
             return;
         }
         if (!StringUtils.hasText(environment.getProperty(SPRING_CONFIG_IMPORT))) {
-            String configuredImport = getString(environment, "config-import", null);
+            String configuredImport = NacosEnvironmentDefaults.getString(environment, "config-import", null);
             defaults.put(SPRING_CONFIG_IMPORT, StringUtils.hasText(configuredImport)
                 ? configuredImport.trim()
                 : buildNacosConfigImport(environment));
         }
-        addIfAbsent(environment, defaults, NACOS_IMPORT_CHECK,
-            String.valueOf(getBoolean(environment, "config-import-check-enabled", false)));
+        NacosEnvironmentDefaults.addIfAbsent(environment, defaults, NACOS_IMPORT_CHECK,
+            String.valueOf(NacosEnvironmentDefaults.getBoolean(environment, "config-import-check-enabled", false)));
     }
 
     private String buildNacosConfigImport(ConfigurableEnvironment environment) {
-        String prefix = getString(environment, "config-prefix", "application");
-        String extension = getString(environment, "config-file-extension", "yaml");
+        String prefix = NacosEnvironmentDefaults.getString(environment, "config-prefix", "application");
+        String extension = NacosEnvironmentDefaults.getString(environment, "config-file-extension", "yaml");
         String appName = environment.getProperty(SPRING_APPLICATION_NAME);
         if (!StringUtils.hasText(appName)) {
-            appName = getString(environment, "application-name", null);
+            appName = NacosEnvironmentDefaults.getString(environment, "application-name", null);
         }
         if (!StringUtils.hasText(prefix)) {
             prefix = "application";
@@ -151,11 +117,12 @@ public class NacosEnvironmentPostProcessor implements EnvironmentPostProcessor, 
         String profile = currentProfile(environment);
         List<String> imports = new ArrayList<>();
         imports.add(dataId(prefix.trim(), extension.trim()));
-        if (StringUtils.hasText(profile) && getBoolean(environment, "include-profile-config", true)) {
+        if (StringUtils.hasText(profile)
+                && NacosEnvironmentDefaults.getBoolean(environment, "include-profile-config", true)) {
             imports.add(dataId(prefix.trim() + "-" + profile.trim(), extension.trim()));
         }
         if (StringUtils.hasText(appName) && StringUtils.hasText(profile)
-                && getBoolean(environment, "include-application-profile-config", true)) {
+                && NacosEnvironmentDefaults.getBoolean(environment, "include-application-profile-config", true)) {
             imports.add(dataId(appName.trim() + "-" + profile.trim(), extension.trim()));
         }
         return String.join(",", imports);
@@ -163,53 +130,17 @@ public class NacosEnvironmentPostProcessor implements EnvironmentPostProcessor, 
 
     @Nullable
     private String currentProfile(ConfigurableEnvironment environment) {
-        Set<String> activeProfiles = activeProfiles(environment);
+        Set<String> activeProfiles = NacosEnvironmentDefaults.activeProfiles(environment);
         if (!activeProfiles.isEmpty()) {
             return activeProfiles.iterator().next();
         }
-        return getBoolean(environment, "default-profile-enabled", true)
-            ? getString(environment, "default-profile", "dev")
+        return NacosEnvironmentDefaults.getBoolean(environment, "default-profile-enabled", true)
+            ? NacosEnvironmentDefaults.getString(environment, "default-profile", "dev")
             : null;
-    }
-
-    private Set<String> activeProfiles(ConfigurableEnvironment environment) {
-        Set<String> profiles = new LinkedHashSet<>();
-        for (String profile : environment.getActiveProfiles()) {
-            if (StringUtils.hasText(profile)) {
-                profiles.add(profile.trim());
-            }
-        }
-        String configuredProfiles = environment.getProperty(SPRING_PROFILES_ACTIVE);
-        if (StringUtils.hasText(configuredProfiles)) {
-            String[] parts = configuredProfiles.split(",");
-            for (String part : parts) {
-                if (StringUtils.hasText(part)) {
-                    profiles.add(part.trim());
-                }
-            }
-        }
-        return profiles;
     }
 
     private String dataId(String name, String extension) {
         return "optional:nacos:" + name + "." + extension;
-    }
-
-    private void addIfAbsent(ConfigurableEnvironment environment, Map<String, Object> defaults, String key, String value) {
-        if (!environment.containsProperty(key)) {
-            defaults.put(key, value);
-        }
-    }
-
-    private Boolean getBoolean(ConfigurableEnvironment environment, String key, boolean defaultValue) {
-        return environment.getProperty(NacosProperties.PREFIX + "." + key, Boolean.class, defaultValue);
-    }
-
-    @Nullable
-    private String getString(ConfigurableEnvironment environment, String key, @Nullable String defaultValue) {
-        // 用「带类型」的重载（返回可空）再回落默认值：双参数 getProperty 的 defaultValue 声明为非空
-        String value = environment.getProperty(NacosProperties.PREFIX + "." + key, String.class);
-        return value != null ? value : defaultValue;
     }
 
     @Override
