@@ -138,10 +138,11 @@ class TrackIngestContextTest {
         assertThat(ingestAndGetContext(true,
             new TrackRequestContext("not-an-ip", null, null, null, null)).clientIp())
             .isEqualTo("not-an-ip");
-        // IPv4 内嵌形态不在处理范围内，同样原样保留
+        // IPv4-mapped IPv6 自 issue #200 起按内嵌 IPv4 口径掩码（不再视为「不可识别」）：
+        // 同一客户端的两种写法必须落到同一网段，否则 PV/UV 会把它计成两个来源
         assertThat(ingestAndGetContext(true,
             new TrackRequestContext("::ffff:10.1.2.3", null, null, null, null)).clientIp())
-            .isEqualTo("::ffff:10.1.2.3");
+            .isEqualTo("10.1.2.0");
     }
 
     @Test
