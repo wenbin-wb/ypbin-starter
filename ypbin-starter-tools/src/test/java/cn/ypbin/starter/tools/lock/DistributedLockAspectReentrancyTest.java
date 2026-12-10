@@ -29,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
 
 /**
  * {@link DistributedLockAspect} 本地重入（同线程同 key）行为测试。
@@ -218,7 +219,7 @@ class DistributedLockAspectReentrancyTest {
 
     private <T> T proxy(T target, DistributedLockAspect aspect, Class<T> type) {
         AspectJProxyFactory factory = new AspectJProxyFactory(target);
-        factory.addAspect(aspect);
+        factory.addAdvisor(new DefaultPointcutAdvisor(new DistributedLockPointcut(), aspect));
         return type.cast(factory.getProxy());
     }
 

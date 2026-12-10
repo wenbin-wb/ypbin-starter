@@ -32,6 +32,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
 
 /**
  * {@link DistributedLock#autoRenew()} 自动续期行为测试（真实 AOP 代理织入 + 真实内存锁）。
@@ -471,7 +472,7 @@ class DistributedLockAspectRenewalTest {
 
     private <T> T proxy(T target, DistributedLockAspect aspect, Class<T> type) {
         AspectJProxyFactory factory = new AspectJProxyFactory(target);
-        factory.addAspect(aspect);
+        factory.addAdvisor(new DefaultPointcutAdvisor(new DistributedLockPointcut(), aspect));
         return type.cast(factory.getProxy());
     }
 

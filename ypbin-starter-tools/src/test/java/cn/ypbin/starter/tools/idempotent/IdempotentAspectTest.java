@@ -21,6 +21,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.Advisor;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
@@ -96,6 +98,11 @@ class IdempotentAspectTest {
         @Bean
         IdempotentAspect idempotentAspect(IdempotentStore store) {
             return new IdempotentAspect(store);
+        }
+
+        @Bean
+        Advisor idempotentAdvisor(IdempotentAspect aspect) {
+            return new DefaultPointcutAdvisor(new IdempotentPointcut(), aspect);
         }
 
         @Bean

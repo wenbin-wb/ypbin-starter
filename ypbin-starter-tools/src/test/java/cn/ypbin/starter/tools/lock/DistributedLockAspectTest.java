@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
 
 /**
  * {@link DistributedLockAspect} 单元测试（真实 AOP 代理织入）。
@@ -79,7 +80,8 @@ class DistributedLockAspectTest {
 
     private Service proxy(LockService lockService) {
         AspectJProxyFactory factory = new AspectJProxyFactory(new Service());
-        factory.addAspect(new DistributedLockAspect(lockService, new ManualLockRenewalScheduler()));
+        factory.addAdvisor(new DefaultPointcutAdvisor(new DistributedLockPointcut(),
+            new DistributedLockAspect(lockService, new ManualLockRenewalScheduler())));
         return factory.getProxy();
     }
 

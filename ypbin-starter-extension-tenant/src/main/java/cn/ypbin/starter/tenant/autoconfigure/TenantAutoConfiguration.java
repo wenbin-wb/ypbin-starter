@@ -18,6 +18,7 @@ package cn.ypbin.starter.tenant.autoconfigure;
 import cn.ypbin.starter.core.context.ContextPropagator;
 import cn.ypbin.starter.data.core.InnerInterceptorProvider;
 import cn.ypbin.starter.tenant.aspect.TenantIgnoreAspect;
+import cn.ypbin.starter.tenant.aspect.TenantIgnorePointcut;
 import cn.ypbin.starter.tenant.core.TenantContext;
 import cn.ypbin.starter.tenant.core.TenantContextPropagator;
 import cn.ypbin.starter.tenant.core.TenantProvider;
@@ -31,6 +32,8 @@ import io.micrometer.context.ThreadLocalAccessor;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.aop.Advisor;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -44,6 +47,12 @@ import org.springframework.context.annotation.Bean;
  * <p>仅在 {@code ypbin.tenant.enabled=true} 时生效。通过 {@link InnerInterceptorProvider}
  * 以租户专用 order 向 data 模块贡献 {@link TenantLineInnerInterceptor}，确保其排在分页之前。
  * 租户来源由 {@link TenantProvider} 提供，默认返回空（不追加租户条件），业务方覆盖以对接实际来源。</p>
+ *
+ * <p>忽略租户切面按「自定义切点 + {@link Advisor}」装配（而非 AspectJ {@code @Aspect} 注解表达式）：
+ * 注解挂在接口方法或接口类上、调用方持有 JDK 动态代理时，{@code @annotation}/{@code @within}
+ * 按实现方法/目标类匹配会完全不织入。切点（{@link TenantIgnorePointcut}）自行逐层解析注解，
+ * 两种代理模式行为一致；切面 Bean 与 Advisor 均保留 {@code @ConditionalOnMissingBean}，
+ * 宿主自定义实现仍可覆盖。</p>
  *
  * @author wenbin
  * @since 2026-07-30
@@ -88,6 +97,19 @@ public class TenantAutoConfiguration {
     @ConditionalOnMissingBean
     public TenantIgnoreAspect tenantIgnoreAspect() {
         return new TenantIgnoreAspect();
+    }
+
+    /**
+     * 忽略租户切面装配：自定义切点同时覆盖实现类方法、目标类、接口方法与接口类上的 {@code @TenantIgnore}，
+     * CGLIB / JDK 两种代理行为一致。
+     *
+     * @param aspect 忽略租户切面
+     * @return 切面顾问
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "tenantIgnoreAdvisor")
+    public Advisor tenantIgnoreAdvisor(TenantIgnoreAspect aspect) {
+        return new DefaultPointcutAdvisor(new TenantIgnorePointcut(), aspect);
     }
 
     /**
