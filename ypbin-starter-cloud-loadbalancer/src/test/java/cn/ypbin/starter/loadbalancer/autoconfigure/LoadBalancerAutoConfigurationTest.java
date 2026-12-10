@@ -23,6 +23,8 @@ import cn.ypbin.starter.loadbalancer.core.VersionServiceInstanceChooser;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.cloud.client.ServiceInstance;
+import org.springframework.cloud.loadbalancer.core.ReactorLoadBalancer;
 import org.springframework.cloud.loadbalancer.support.LoadBalancerClientFactory;
 
 /**
@@ -53,6 +55,26 @@ class LoadBalancerAutoConfigurationTest {
                 assertThat(context).doesNotHaveBean(VersionServiceInstanceChooser.class);
                 assertThat(context).doesNotHaveBean(VersionRequestContextResolver.class);
             });
+    }
+
+    @Test
+    void rootContextShouldNotProvideClientScopedLoadBalancer() {
+        runner.run(context -> {
+            // issue #184：reactorServiceInstanceLoadBalancer 依赖 LoadBalancerClientFactory.PROPERTY_NAME，
+            // 根 context 没有该属性（值为 null），在此创建会按 null 客户端名取子 context —— 只能由
+            // ClientScopedConfiguration 在按客户端名隔离的子 context 中提供
+            assertThat(context).doesNotHaveBean(ReactorLoadBalancer.class);
+            assertThat(context).doesNotHaveBean(ServiceInstance.class);
+            assertThat(context).hasBean("ypbinLoadBalancerClientSpecification");
+        });
+    }
+
+    @Test
+    void clientScopedConfigurationDeclaresLoadBalancer() {
+        // 子 context 侧由 specification 引用本配置类装配：这里断言该类确实声明了该 Bean，
+        // 避免「关闭根 context 装配」时把 Bean 一起删掉（子 context 空转）
+        assertThat(LoadBalancerClientScopedConfiguration.class.getDeclaredMethods())
+            .anySatisfy(method -> assertThat(method.getName()).isEqualTo("reactorServiceInstanceLoadBalancer"));
     }
 
     @Test

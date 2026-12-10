@@ -17,22 +17,16 @@ package cn.ypbin.starter.loadbalancer.autoconfigure;
 
 import cn.ypbin.starter.loadbalancer.core.VersionRequestContextResolver;
 import cn.ypbin.starter.loadbalancer.core.VersionServiceInstanceChooser;
-import cn.ypbin.starter.loadbalancer.core.VersionServiceInstanceLoadBalancer;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureBefore;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.loadbalancer.annotation.LoadBalancerClientConfiguration;
 import org.springframework.cloud.loadbalancer.annotation.LoadBalancerClientSpecification;
 import org.springframework.cloud.loadbalancer.core.ReactorLoadBalancer;
-import org.springframework.cloud.loadbalancer.core.ServiceInstanceListSupplier;
-import org.springframework.cloud.loadbalancer.support.LoadBalancerClientFactory;
 import org.springframework.context.annotation.Bean;
-import org.springframework.core.env.Environment;
 
 /**
  * 版本灰度负载均衡自动配置。
@@ -60,22 +54,9 @@ public class LoadBalancerAutoConfiguration {
     }
 
     @Bean
-    @ConditionalOnMissingBean
-    public ReactorLoadBalancer<ServiceInstance> reactorServiceInstanceLoadBalancer(
-        Environment environment,
-        LoadBalancerClientFactory loadBalancerClientFactory,
-        VersionRequestContextResolver requestContextResolver,
-        VersionServiceInstanceChooser chooser) {
-        String name = environment.getProperty(LoadBalancerClientFactory.PROPERTY_NAME);
-        ObjectProvider<ServiceInstanceListSupplier> supplierProvider =
-            loadBalancerClientFactory.getLazyProvider(name, ServiceInstanceListSupplier.class);
-        return new VersionServiceInstanceLoadBalancer(supplierProvider, requestContextResolver, chooser);
-    }
-
-    @Bean
     @ConditionalOnMissingBean(name = "ypbinLoadBalancerClientSpecification")
     public LoadBalancerClientSpecification ypbinLoadBalancerClientSpecification() {
         return new LoadBalancerClientSpecification(
-            "default.ypbinLoadBalancerConfiguration", new Class[] {LoadBalancerAutoConfiguration.class});
+            "default.ypbinLoadBalancerConfiguration", new Class[] {LoadBalancerClientScopedConfiguration.class});
     }
 }
