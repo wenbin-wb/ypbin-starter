@@ -77,6 +77,24 @@ public class IdempotentAspect implements MethodInterceptor {
         return proceed(point::proceed, method, targetClassOf(target), point.getArgs());
     }
 
+    /**
+     * AspectJ 调用入口（历史签名，仅为公开 API 向后兼容保留）。
+     *
+     * <p>本类已不再标注 {@code @Aspect}，织入由切点（StaticMethodMatcherPointcut）+
+     * MethodInterceptor 提供；直接调用本方法仍按传入注解执行同一套逻辑。</p>
+     *
+     * @param point 连接点
+     * @param idempotent 注解实例
+     * @return 方法返回值
+     * @throws Throwable 目标方法抛出的异常
+     * @deprecated 4.4.2 起改用 {@link #invoke(MethodInvocation)}（Advisor 织入），本方法仅保留签名
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
+    public Object around(ProceedingJoinPoint point, Idempotent idempotent) throws Throwable {
+        return proceed(point::proceed, ((MethodSignature) point.getSignature()).getMethod(),
+            point.getTarget() == null ? null : point.getTarget().getClass(), point.getArgs());
+    }
+
     @Override
     @Nullable
     public Object invoke(MethodInvocation invocation) throws Throwable {
