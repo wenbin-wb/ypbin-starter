@@ -17,6 +17,7 @@ package cn.ypbin.starter.security.identity;
 
 import cn.ypbin.starter.security.core.LoginUser;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 当前登录用户上下文（微服务身份头模式）。
@@ -97,5 +98,27 @@ public final class IdentityContext {
      */
     public static void clear() {
         HOLDER.remove();
+    }
+
+    /**
+     * 抓取当前线程的身份快照（供跨线程传播器使用）。
+     *
+     * @return 登录用户；未登录时为 {@code null}
+     */
+    public static @Nullable LoginUser snapshot() {
+        return HOLDER.get();
+    }
+
+    /**
+     * 还原当前线程的身份上下文（供跨线程传播器使用）。
+     *
+     * @param loginUser 快照值；{@code null} 表示清空
+     */
+    public static void restore(@Nullable LoginUser loginUser) {
+        if (loginUser == null) {
+            HOLDER.remove();
+        } else {
+            HOLDER.set(loginUser);
+        }
     }
 }
