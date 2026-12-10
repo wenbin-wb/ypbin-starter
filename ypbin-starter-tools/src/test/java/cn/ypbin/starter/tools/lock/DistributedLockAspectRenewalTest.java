@@ -396,9 +396,10 @@ class DistributedLockAspectRenewalTest {
         assertThatThrownBy(() -> proxy(new TtlTooSmallForRenewService(), TtlTooSmallForRenewService.class).run())
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("必须小于");
+        // ttl<=0 现在由抢锁前的统一校验拒绝（issue #199），不再区分是否开启续期
         assertThatThrownBy(() -> proxy(new ZeroTtlService(), ZeroTtlService.class).run())
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("ttl 必须为正数");
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("必须为正数");
         assertThatThrownBy(() -> proxy(new NegativeIntervalService(), NegativeIntervalService.class).run())
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("不能为负数");
