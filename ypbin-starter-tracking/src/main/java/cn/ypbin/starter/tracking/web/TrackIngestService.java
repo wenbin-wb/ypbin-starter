@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -65,16 +66,41 @@ public class TrackIngestService {
     private static final int IPV6_GROUP_COUNT = 8;
 
     /** IPv6 保留前缀段数（/64） */
-    /** IPv4-mapped IPv6 前缀（小写口径）。 */
-    private static final String IPV4_MAPPED_PREFIX = "::ffff:";
-
-    /** 完全展开形态的 IPv4-mapped 前缀。 */
-    private static final String IPV4_MAPPED_LONG_PREFIX = "0:0:0:0:0:ffff:";
-
     private static final int IPV6_PREFIX_GROUPS = 4;
 
     /** 单个 IPv6 段的最大字符数 */
     private static final int MAX_HEXTET_LENGTH = 4;
+
+    /** IPv6 段分隔符 */
+    private static final String IPV6_SEPARATOR = ":";
+
+    /** IPv6 压缩写法（连续空段） */
+    private static final String IPV6_COMPRESSION = "::";
+
+    /** IPv4 段分隔符 */
+    private static final String IPV4_OCTET_SEPARATOR = ".";
+
+    /** 按字面量切分 IPv4 段用的正则（{@code .} 在正则里是通配符，必须转义） */
+    private static final String IPV4_OCTET_SEPARATOR_REGEX = "\\" + IPV4_OCTET_SEPARATOR;
+
+    /** IPv6 zone id（作用域）后缀分隔符，如 {@code fe80::1%eth0} 的 {@code %} */
+    private static final char ZONE_ID_SEPARATOR = '%';
+
+    /** IPv4 点分四段 */
+    private static final int IPV4_OCTET_COUNT = 4;
+
+    /** IPv4 单段最大位数 */
+    private static final int MAX_IPV4_OCTET_DIGITS = 3;
+
+    /** IPv4 单段最大值 */
+    private static final int MAX_IPV4_OCTET_VALUE = 255;
+
+    /** IPv4-mapped IPv6 前缀里的标记段（RFC 4291 的 0xffff） */
+    private static final String IPV4_MAPPED_HEXTET = "ffff";
+
+    /** IPv4-mapped IPv6 的标准前缀（小写）：压缩形态 {@code ::ffff} 与展开形态 {@code 0:0:0:0:0:ffff} */
+    private static final Set<String> IPV4_MAPPED_PREFIXES =
+        Set.of(IPV6_COMPRESSION + IPV4_MAPPED_HEXTET, "0:0:0:0:0:" + IPV4_MAPPED_HEXTET);
 
     private final TrackRecorder recorder;
 
@@ -217,20 +243,19 @@ public class TrackIngestService {
             addReason(rejections, attributeIssues, TrackRejectionReason.PAYLOAD_TOO_LARGE, 1);
             return Optional.empty();
         }
-        TrackRequestContext eventContext = anonymizeClientIp ? context.withClientIp(maskIp(context.clientIp()))
-            : context;
+        String clientIp = anonymizeClientIp ? maskIp(context.clientIp()) : normalizeIp(context.clientIp());
+        TrackRequestContext eventContext = context.withClientIp(clientIp);
         return Optional.of(new TrackEvent(eventId, eventCode, eventTime, appId,
             raw.sessionId(), raw.anonId(), raw.pageUrl(), raw.referrer(),
             raw.durationMs(), raw.success(), payload.payload(), eventContext));
     }
 
     /**
-     * 客户端 IP 脱敏：IPv4 保留前三段（/24）、IPv6 保留前四段（/64）。
-     *
-     * <p>识别不出形态时<strong>原样返回</strong>：宁可留一个未脱敏的异常值，也不要把它错改成另一段网段。</p>
-     */
-    /**
      * 客户端 IP 脱敏：IPv4 保留 /24、IPv6 保留 /64。
+     *
+     * <p>掩码前先过 {@link #normalizeIp(String)} 归一形态：同一个客户端在以 IPv4 到达时是
+     * {@code 192.168.1.1}，在以 IPv4-mapped IPv6 到达时是 {@code ::ffff:192.168.1.1}——不归一就会算出
+     * 两个不同的脱敏值，下游按 clientIp 分组做 UV 时会把同一个访客算成两个。</p>
      *
      * <p>IPv6 必须先把 {@code ::} 压缩形态展开再按段掩码——只按「段数」判断会同时踩两个坑：
      * {@code fe80::1} 只有 3 段会被整串放过（等于没脱敏），而 {@code 2001:db8::1} 恰好 4 段又会被拼成
@@ -238,44 +263,93 @@ public class TrackIngestService {
      *
      * <p>识别不出形态时<strong>原样返回</strong>：宁可留一个异常值，也不要把它错改成另一段网段。</p>
      */
-    @Nullable
-    String maskIp(@Nullable String ip) {
-        if (ip == null || ip.isBlank()) {
-            return ip;
+    private @Nullable String maskIp(@Nullable String ip) {
+        String address = normalizeIp(ip);
+        if (address == null || address.isBlank()) {
+            return address;
         }
-        String normalized = ip.trim();
-        // IPv4-mapped IPv6（::ffff:a.b.c.d）：同一客户端经双栈接入时会同时出现两种写法，
-        // 若把 mapped 形态原样留下（含 '.' 无法展开成 8 段），它与纯 IPv4 会落到两个分组，
-        // PV/UV 因此偏高（issue #200）。这里先抽内嵌 IPv4 再按 IPv4 口径掩码。
-        Optional<String> embedded = embeddedIpv4(normalized);
-        if (embedded.isPresent()) {
-            return maskIpv4(embedded.get());
-        }
-        return normalized.indexOf(':') >= 0 ? maskIpv6(normalized) : maskIpv4(normalized);
+        return address.indexOf(IPV6_SEPARATOR) >= 0 ? maskIpv6(address) : maskIpv4(address);
     }
 
     /**
-     * 提取 IPv4-mapped IPv6 地址里内嵌的点分十进制 IPv4。
+     * 把地址归一为规范字面量：去掉 IPv6 的 {@code %scope} 后缀，并把 IPv4-mapped IPv6 还原成点分 IPv4。
      *
-     * @param ip 地址字面量
-     * @return 内嵌 IPv4；不是该形态时为空
+     * <p>两种形态都不能原样留着：{@code fe80::1%eth0} 的 {@code %eth0} 会让十六进制段解析失败（等于没脱敏），
+     * {@code ::ffff:a.b.c.d} 则与同一客户端的 IPv4 形态算出不同的脱敏值。归一在<strong>是否脱敏之前</strong>
+     * 完成，因此即便关闭脱敏（{@code anonymize-client-ip=false}）也得到一个规范地址，分组口径仍然只有一种。</p>
+     *
+     * <p>无法识别时原样返回：归一的前提是「能确认这是同一个地址」，猜错会把两个真实客户端合并成一个。</p>
+     *
+     * @param ip 地址字面量（可为空）
+     * @return 归一后的字面量；识别不出时原样返回
      */
-    private static Optional<String> embeddedIpv4(String ip) {
-        String lower = ip.toLowerCase(Locale.ROOT);
-        String body = null;
-        if (lower.startsWith("::ffff:")) {
-            body = ip.substring(IPV4_MAPPED_PREFIX.length());
-        } else if (lower.startsWith("0:0:0:0:0:ffff:")) {
-            body = ip.substring(IPV4_MAPPED_LONG_PREFIX.length());
+    private @Nullable String normalizeIp(@Nullable String ip) {
+        if (ip == null || ip.isBlank()) {
+            return ip;
         }
-        if (body == null) {
-            return Optional.empty();
+        return toIpv4Literal(stripZoneId(ip));
+    }
+
+    /**
+     * 去掉 IPv6 的 {@code %scope} 后缀（如 {@code fe80::1%eth0}、{@code ::ffff:10.1.2.3%eth0}）。
+     *
+     * <p>只对含 {@code :} 的字面量生效：避免把 {@code abc%def} 这类异常输入也切一刀。</p>
+     */
+    private static String stripZoneId(String ip) {
+        int separator = ip.indexOf(ZONE_ID_SEPARATOR);
+        return separator > 0 && ip.indexOf(IPV6_SEPARATOR) >= 0 ? ip.substring(0, separator) : ip;
+    }
+
+    /**
+     * IPv4-mapped IPv6 还原为点分 IPv4（RFC 4291 的 {@code ::ffff:0:0/96} 前缀，双栈 JVM 输出对端地址的默认形态）。
+     *
+     * <p>只认两种标准写法（大小写不敏感）：压缩形态 {@code ::ffff:a.b.c.d}、展开形态
+     * {@code 0:0:0:0:0:ffff:a.b.c.d}。其余形态（非法点分四段、IPv4-compatible 等）原样返回。</p>
+     */
+    private static String toIpv4Literal(String ip) {
+        int lastColon = ip.lastIndexOf(IPV6_SEPARATOR);
+        int lastDot = ip.lastIndexOf(IPV4_OCTET_SEPARATOR);
+        if (lastColon < 0 || lastDot < lastColon) {
+            return ip;
         }
-        int zone = body.indexOf('%');
-        if (zone >= 0) {
-            body = body.substring(0, zone);
+        String literal = ip.substring(lastColon + 1);
+        if (!isIpv4Literal(literal)) {
+            return ip;
         }
-        return body.indexOf(':') >= 0 ? Optional.empty() : Optional.of(body);
+        String mappedPrefix = ip.substring(0, lastColon).toLowerCase(Locale.ROOT);
+        return IPV4_MAPPED_PREFIXES.contains(mappedPrefix) ? literal : ip;
+    }
+
+    /**
+     * 判断是否为点分十进制 IPv4 字面量（四段、每段 1~3 位十进制且不超过 255）。
+     *
+     * <p>刻意不复用 {@code InetAddress#getByName}：它对非字面量会触发 DNS 查询，
+     * 而这个方法跑在采集请求线程上，一次 DNS 卡顿就会拖住匿名流量。</p>
+     */
+    private static boolean isIpv4Literal(String literal) {
+        String[] octets = literal.split(IPV4_OCTET_SEPARATOR_REGEX, -1);
+        if (octets.length != IPV4_OCTET_COUNT) {
+            return false;
+        }
+        for (String octet : octets) {
+            if (octet.isEmpty() || octet.length() > MAX_IPV4_OCTET_DIGITS || !isDecimal(octet)) {
+                return false;
+            }
+            if (Integer.parseInt(octet) > MAX_IPV4_OCTET_VALUE) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isDecimal(String octet) {
+        for (int index = 0; index < octet.length(); index++) {
+            char ch = octet.charAt(index);
+            if (ch < '0' || ch > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private String maskIpv4(String ip) {
@@ -302,11 +376,12 @@ public class TrackIngestService {
      * @return 展开后的 8 段；形态不合法（含 IPv4 内嵌、段数不符、非法字符）时为空
      */
     private Optional<List<String>> expandIpv6(String ip) {
-        if (ip.indexOf('.') >= 0) {
-            // IPv4 内嵌形态（如 ::ffff:10.1.2.3）不在处理范围内，原样返回交由上层决策
+        if (ip.indexOf(IPV4_OCTET_SEPARATOR) >= 0) {
+            // 走到这里还带点分段的，都不是合法映射形态（normalizeIp 已把 ::ffff:a.b.c.d 归一为 IPv4），
+            // 不猜它的网段，原样返回
             return Optional.empty();
         }
-        String[] halves = ip.split("::", -1);
+        String[] halves = ip.split(IPV6_COMPRESSION, -1);
         if (halves.length > 2) {
             return Optional.empty();
         }
@@ -337,7 +412,7 @@ public class TrackIngestService {
             return Optional.of(List.of());
         }
         List<String> groups = new ArrayList<>();
-        for (String group : part.split(":", -1)) {
+        for (String group : part.split(IPV6_SEPARATOR, -1)) {
             if (!isHextet(group)) {
                 return Optional.empty();
             }

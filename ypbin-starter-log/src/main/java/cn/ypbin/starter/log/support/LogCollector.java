@@ -174,7 +174,7 @@ public class LogCollector {
             if (!sb.isEmpty()) {
                 sb.append('&');
             }
-            String value = SensitiveFieldNames.matches(key) ? "******" : String.join(",", values);
+            String value = SensitiveFieldNames.matches(key) ? LogValueMasker.MASK : String.join(",", values);
             sb.append(key).append('=').append(value);
         });
         return sb.toString();
@@ -189,7 +189,12 @@ public class LogCollector {
         }
         while (names.hasMoreElements()) {
             String name = names.nextElement();
-            headers.put(name, SensitiveFieldNames.matches(name) ? "******" : request.getHeader(name));
+            if (InternalTokenHeaders.isInternalTokenHeader(name)) {
+                // 内部令牌头整条不记录：值是服务间凭据（网关来源标记/内部调用凭证），
+                // 落库即等于把内部令牌永久写进操作日志表
+                continue;
+            }
+            headers.put(name, SensitiveFieldNames.matches(name) ? LogValueMasker.MASK : request.getHeader(name));
         }
         return headers;
     }
@@ -209,12 +214,14 @@ public class LogCollector {
         if (loggable.isEmpty()) {
             return null;
         }
-        // 单参数直接序列化该对象，多参数序列化为数组
-        return serialize(loggable.size() == 1 ? loggable.getFirst() : loggable);
+        // 单参数直接序列化该对象，多参数序列化为数组；序列化前先按名字脱敏：
+        // 请求体常是 Map<String, Object>，Jackson 掩码扩展只认 Bean 属性，字典键拦不住
+        Object target = loggable.size() == 1 ? loggable.getFirst() : loggable;
+        return serialize(LogValueMasker.maskValue(target));
     }
 
     @Nullable
-    private String serialize(Object value) {
+    private String serialize(@Nullable Object value) {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception e) {

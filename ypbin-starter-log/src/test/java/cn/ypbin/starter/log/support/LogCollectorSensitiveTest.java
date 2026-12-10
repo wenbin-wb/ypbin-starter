@@ -20,6 +20,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import cn.ypbin.starter.log.enums.Include;
 import cn.ypbin.starter.log.model.LogRecord;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -68,5 +70,48 @@ class LogCollectorSensitiveTest {
             .containsEntry("Authorization", "******")
             .containsEntry("Cookie", "******")
             .containsEntry("X-Trace-Id", "trace-1");
+    }
+
+    @Test
+    void shouldNotRecordInternalTokenHeaders() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRemoteAddr("10.0.0.1");
+        request.addHeader("X-Gateway-Signed", "internal-signed-token");
+        request.addHeader("X-Internal-Token", "internal-call-token");
+        request.addHeader("X-Trace-Id", "trace-1");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        ObjectMapper mapper = new ObjectMapper().rebuild().addModule(new LogMaskModule()).build();
+        LogCollector collector = new LogCollector(Optional::empty, Optional::empty, ip -> null, mapper);
+        LogRecord record = new LogRecord();
+
+        collector.collect(record, EnumSet.of(Include.REQUEST_HEADERS), null, null, null);
+
+        Map<String, String> headers = record.getRequestHeaders();
+        assertThat(headers).isNotNull();
+        assertThat(headers).doesNotContainKeys("X-Gateway-Signed", "X-Internal-Token");
+        assertThat(headers.toString())
+            .doesNotContain("internal-signed-token")
+            .doesNotContain("internal-call-token")
+            .contains("X-Trace-Id");
+    }
+
+    @Test
+    void shouldMaskSensitiveKeysInMapRequestBody() {
+        RequestContextHolder.resetRequestAttributes();
+        ObjectMapper mapper = new ObjectMapper().rebuild().addModule(new LogMaskModule()).build();
+        LogCollector collector = new LogCollector(Optional::empty, Optional::empty, ip -> null, mapper);
+        LogRecord record = new LogRecord();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("userName", "tom");
+        body.put("password", "s3cret");
+        body.put("nested", Map.of("refreshToken", "refresh-secret"));
+
+        collector.collect(record, EnumSet.of(Include.REQUEST_BODY), new Object[] {body}, null, null);
+
+        assertThat(record.getRequestBody()).contains("\"userName\":\"tom\"")
+            .contains("\"password\":\"******\"")
+            .contains("\"refreshToken\":\"******\"")
+            .doesNotContain("s3cret")
+            .doesNotContain("refresh-secret");
     }
 }

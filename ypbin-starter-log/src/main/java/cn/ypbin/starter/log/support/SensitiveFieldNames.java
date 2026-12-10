@@ -17,6 +17,7 @@ package cn.ypbin.starter.log.support;
 
 import java.util.Locale;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 日志敏感字段名判定。
@@ -26,6 +27,10 @@ import java.util.Set;
  *
  * <p>判定按字段名包含关系（忽略大小写），宁可多掩码不可漏掩码；需要保留明文的非常规字段，
  * 请改名避开这些关键字。</p>
+ *
+ * <p>本类是<strong>唯一的键名判定入口</strong>：{@link LogMaskModule}（Bean 字段）、
+ * {@link LogValueMasker}（Map/集合/数组内的键）、查询参数与请求头都调用它。新增敏感关键字只改这里，
+ * 各条日志链路自动同步——分散判断必然漏一处。</p>
  *
  * @author wenbin
  * @since 2026-11-06
@@ -48,7 +53,7 @@ public final class SensitiveFieldNames {
      * @param name 字段名、参数名或请求头名（可为 {@code null}）
      * @return 命中任一敏感关键字返回 {@code true}
      */
-    public static boolean matches(String name) {
+    public static boolean matches(@Nullable String name) {
         if (name == null || name.isBlank()) {
             return false;
         }

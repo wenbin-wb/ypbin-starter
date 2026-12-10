@@ -133,16 +133,73 @@ class TrackIngestContextTest {
     }
 
     @Test
+    void shouldGroupIpv4MappedIpv6WithSameIpv4Client() throws InterruptedException {
+        // 同一个客户端可能以 IPv4 到达、也可能以 IPv4-mapped IPv6 到达（双栈 JVM 的默认输出形态）。
+        // 归一后必须落在同一个脱敏值上，否则下游按 clientIp 分组做 UV 会把它算成两个访客。
+        String expected = "192.168.1.0";
+        assertThat(ingestAndGetContext(true,
+            new TrackRequestContext("192.168.1.1", null, null, null, null)).clientIp())
+            .isEqualTo(expected);
+        assertThat(ingestAndGetContext(true,
+            new TrackRequestContext("::ffff:192.168.1.1", null, null, null, null)).clientIp())
+            .isEqualTo(expected);
+        assertThat(ingestAndGetContext(true,
+            new TrackRequestContext("::FFFF:192.168.1.1", null, null, null, null)).clientIp())
+            .isEqualTo(expected);
+        assertThat(ingestAndGetContext(true,
+            new TrackRequestContext("0:0:0:0:0:ffff:192.168.1.1", null, null, null, null)).clientIp())
+            .isEqualTo(expected);
+        assertThat(ingestAndGetContext(true,
+            new TrackRequestContext("::ffff:192.168.1.1%eth0", null, null, null, null)).clientIp())
+            .isEqualTo(expected);
+        // 原生 IPv6 仍按 /64 独立成组（口径不变）
+        assertThat(ingestAndGetContext(true,
+            new TrackRequestContext("2001:db8:1:2:3:4:5:6", null, null, null, null)).clientIp())
+            .isEqualTo("2001:db8:1:2:0:0:0:0");
+    }
+
+    @Test
+    void shouldMaskNativeIpv6CarryingZoneSuffix() throws InterruptedException {
+        // %eth0 会让十六进制段解析失败 ⇒ 整串原样放过（等于完全没脱敏）
+        assertThat(ingestAndGetContext(true,
+            new TrackRequestContext("fe80::1%eth0", null, null, null, null)).clientIp())
+            .isEqualTo("fe80:0:0:0:0:0:0:0");
+    }
+
+    @Test
+    void shouldNormalizeIpv4MappedIpv6EvenWhenAnonymizationDisabled() throws InterruptedException {
+        // 关闭脱敏时同样归一地址形态：地址语义不变，但下游分组口径仍只有一种
+        assertThat(ingestAndGetContext(false,
+            new TrackRequestContext("::ffff:203.0.113.45", null, null, null, null)).clientIp())
+            .isEqualTo("203.0.113.45");
+        assertThat(ingestAndGetContext(false,
+            new TrackRequestContext("203.0.113.45", null, null, null, null)).clientIp())
+            .isEqualTo("203.0.113.45");
+        // 原生 IPv6 不被改写
+        assertThat(ingestAndGetContext(false,
+            new TrackRequestContext("2001:db8::1", null, null, null, null)).clientIp())
+            .isEqualTo("2001:db8::1");
+    }
+
+    @Test
     void shouldNotInventMaskWhenIpIsUnrecognizable() throws InterruptedException {
         // 识别不出形态时原样保留：宁可留一个异常值，也不要错改成另一段网段
-        assertThat(ingestAndGetContext(true,
-            new TrackRequestContext("not-an-ip", null, null, null, null)).clientIp())
-            .isEqualTo("not-an-ip");
-        // IPv4-mapped IPv6 自 issue #200 起按内嵌 IPv4 口径掩码（不再视为「不可识别」）：
-        // 同一客户端的两种写法必须落到同一网段，否则 PV/UV 会把它计成两个来源
-        assertThat(ingestAndGetContext(true,
-            new TrackRequestContext("::ffff:10.1.2.3", null, null, null, null)).clientIp())
-            .isEqualTo("10.1.2.0");
+        for (String unrecognizable : List.of(
+            "not-an-ip",
+            "abc%def",
+            // 非法点分四段：段数不符 / 空段 / 非十进制 / 超长 / 超 255
+            "::ffff:192.168.1",
+            "::ffff:192.168..1",
+            "::ffff:192.168.1.a",
+            "::ffff:1234.1.1.1",
+            "::ffff:192.168.1.999",
+            // 非 IPv4-mapped 前缀（IPv4-compatible 等）不猜网段
+            "::1:192.168.1.1")) {
+            assertThat(ingestAndGetContext(true,
+                new TrackRequestContext(unrecognizable, null, null, null, null)).clientIp())
+                .as("无法识别的地址应原样保留：%s", unrecognizable)
+                .isEqualTo(unrecognizable);
+        }
     }
 
     @Test
