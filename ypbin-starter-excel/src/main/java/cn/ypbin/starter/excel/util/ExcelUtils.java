@@ -43,12 +43,25 @@ import org.jspecify.annotations.Nullable;
  * 同步读 / 指定 sheet 与表头行读 / 大文件分批流式读；单 sheet 写 / 自适应列宽写 / 多 sheet 写；
  * 导出到 HTTP 响应（数据导出 / 空模板导出），并自动处理文件名编码与响应头。</p>
  *
+ * <p><b>写侧的两条强制规则</b>（外部标题/数据都不受信）：</p>
+ * <ol>
+ *   <li><b>sheet 名清洗</b>：非法字符替换、按码点截断到 31 字符、空名给默认值、重名自动加序号，
+ *       见 {@link SheetNameAllocator}——POI 对非法字符抛 {@code IllegalArgumentException}
+ *       （叠到全局异常处理器就是 500），对超长静默截断，对重名静默把两个 sheet 并成一个；</li>
+ *   <li><b>公式注入中和</b>：以 {@code = + - @} 制表符、回车开头的<b>文本</b>单元格前置单引号，
+ *       数值/日期/公式单元格不受影响，见 {@link FormulaInjectionCellWriteHandler}。</li>
+ * </ol>
+ *
  * @author wenbin
  * @since 2026-07-30
  */
 public final class ExcelUtils {
 
     private static final String XLSX = ".xlsx";
+
+    /** 公式注入中和处理器：无状态，全局复用一份。 */
+    private static final FormulaInjectionCellWriteHandler FORMULA_INJECTION_HANDLER =
+        new FormulaInjectionCellWriteHandler();
 
     /**
      * 同步读取的默认行数上限：超过即抛 {@link BusinessException}。
@@ -187,7 +200,7 @@ public final class ExcelUtils {
      * 将数据列表写入输出流的单个 sheet（默认开启中英文自适应列宽策略）。
      *
      * @param outputStream 输出流
-     * @param sheetName    工作表名
+     * @param sheetName    工作表名（非法字符、超长、重名都会被自动清洗）
      * @param clazz        数据类型
      * @param data         数据
      * @param <T>          类型
@@ -195,7 +208,8 @@ public final class ExcelUtils {
     public static <T> void write(OutputStream outputStream, String sheetName, Class<T> clazz, List<T> data) {
         FesodSheet.write(outputStream, clazz)
             .registerWriteHandler(new LongestMatchColumnWidthStyleStrategy())
-            .sheet(sheetName)
+            .registerWriteHandler(FORMULA_INJECTION_HANDLER)
+            .sheet(new SheetNameAllocator().allocate(sheetName))
             .doWrite(data);
     }
 
@@ -203,7 +217,7 @@ public final class ExcelUtils {
      * 写入时仅导出指定列（includeColumns，字段名集合）。
      *
      * @param outputStream   输出流
-     * @param sheetName      工作表名
+     * @param sheetName      工作表名（非法字符、超长、重名都会被自动清洗）
      * @param clazz          数据类型
      * @param data           数据
      * @param includeColumns 需要导出的字段名集合
@@ -213,8 +227,9 @@ public final class ExcelUtils {
                                                List<T> data, Collection<String> includeColumns) {
         FesodSheet.write(outputStream, clazz)
             .registerWriteHandler(new LongestMatchColumnWidthStyleStrategy())
+            .registerWriteHandler(FORMULA_INJECTION_HANDLER)
             .includeColumnFieldNames(includeColumns)
-            .sheet(sheetName)
+            .sheet(new SheetNameAllocator().allocate(sheetName))
             .doWrite(data);
     }
 
@@ -222,7 +237,7 @@ public final class ExcelUtils {
      * 写入时排除指定列（excludeColumns，字段名集合）。
      *
      * @param outputStream   输出流
-     * @param sheetName      工作表名
+     * @param sheetName      工作表名（非法字符、超长、重名都会被自动清洗）
      * @param clazz          数据类型
      * @param data           数据
      * @param excludeColumns 需要排除的字段名集合
@@ -232,13 +247,17 @@ public final class ExcelUtils {
                                                List<T> data, Collection<String> excludeColumns) {
         FesodSheet.write(outputStream, clazz)
             .registerWriteHandler(new LongestMatchColumnWidthStyleStrategy())
+            .registerWriteHandler(FORMULA_INJECTION_HANDLER)
             .excludeColumnFieldNames(excludeColumns)
-            .sheet(sheetName)
+            .sheet(new SheetNameAllocator().allocate(sheetName))
             .doWrite(data);
     }
 
     /**
      * 一个工作簿写入多个 sheet。每个 sheet 的名称、类型、数据由 {@link SheetData} 描述。
+     *
+     * <p>重名的 sheet 名会被追加 {@code (2)}、{@code (3)} 等序号：POI/Fesod 对重名不报错，
+     * 而是把后一个 sheet 的内容并进前一个同名 sheet（静默丢结构）。</p>
      *
      * @param outputStream 输出流
      * @param sheets       多个 sheet 的数据描述
@@ -246,10 +265,14 @@ public final class ExcelUtils {
     public static void writeMultiSheet(OutputStream outputStream, List<SheetData<?>> sheets) {
         try (ExcelWriter writer = FesodSheet.write(outputStream)
             .registerWriteHandler(new LongestMatchColumnWidthStyleStrategy())
+            .registerWriteHandler(FORMULA_INJECTION_HANDLER)
             .build()) {
+            // 同一个工作簿内名称必须唯一：POI 对重名不报错，后一个 sheet 的数据会被并进前一个同名
+            // sheet（实测只产出一个 sheet），故统一由 SheetNameAllocator 分配并加序号
+            SheetNameAllocator allocator = new SheetNameAllocator();
             int index = 0;
             for (SheetData<?> sheet : sheets) {
-                WriteSheet writeSheet = FesodSheet.writerSheet(index++, sheet.sheetName())
+                WriteSheet writeSheet = FesodSheet.writerSheet(index++, allocator.allocate(sheet.sheetName()))
                     .head(sheet.clazz()).build();
                 writer.write(sheet.data(), writeSheet);
             }
