@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
@@ -64,6 +65,12 @@ public class TrackIngestService {
     private static final int IPV6_GROUP_COUNT = 8;
 
     /** IPv6 保留前缀段数（/64） */
+    /** IPv4-mapped IPv6 前缀（小写口径）。 */
+    private static final String IPV4_MAPPED_PREFIX = "::ffff:";
+
+    /** 完全展开形态的 IPv4-mapped 前缀。 */
+    private static final String IPV4_MAPPED_LONG_PREFIX = "0:0:0:0:0:ffff:";
+
     private static final int IPV6_PREFIX_GROUPS = 4;
 
     /** 单个 IPv6 段的最大字符数 */
@@ -231,11 +238,44 @@ public class TrackIngestService {
      *
      * <p>识别不出形态时<strong>原样返回</strong>：宁可留一个异常值，也不要把它错改成另一段网段。</p>
      */
-    private @Nullable String maskIp(@Nullable String ip) {
+    @Nullable
+    String maskIp(@Nullable String ip) {
         if (ip == null || ip.isBlank()) {
             return ip;
         }
-        return ip.indexOf(':') >= 0 ? maskIpv6(ip) : maskIpv4(ip);
+        String normalized = ip.trim();
+        // IPv4-mapped IPv6（::ffff:a.b.c.d）：同一客户端经双栈接入时会同时出现两种写法，
+        // 若把 mapped 形态原样留下（含 '.' 无法展开成 8 段），它与纯 IPv4 会落到两个分组，
+        // PV/UV 因此偏高（issue #200）。这里先抽内嵌 IPv4 再按 IPv4 口径掩码。
+        Optional<String> embedded = embeddedIpv4(normalized);
+        if (embedded.isPresent()) {
+            return maskIpv4(embedded.get());
+        }
+        return normalized.indexOf(':') >= 0 ? maskIpv6(normalized) : maskIpv4(normalized);
+    }
+
+    /**
+     * 提取 IPv4-mapped IPv6 地址里内嵌的点分十进制 IPv4。
+     *
+     * @param ip 地址字面量
+     * @return 内嵌 IPv4；不是该形态时为空
+     */
+    private static Optional<String> embeddedIpv4(String ip) {
+        String lower = ip.toLowerCase(Locale.ROOT);
+        String body = null;
+        if (lower.startsWith("::ffff:")) {
+            body = ip.substring(IPV4_MAPPED_PREFIX.length());
+        } else if (lower.startsWith("0:0:0:0:0:ffff:")) {
+            body = ip.substring(IPV4_MAPPED_LONG_PREFIX.length());
+        }
+        if (body == null) {
+            return Optional.empty();
+        }
+        int zone = body.indexOf('%');
+        if (zone >= 0) {
+            body = body.substring(0, zone);
+        }
+        return body.indexOf(':') >= 0 ? Optional.empty() : Optional.of(body);
     }
 
     private String maskIpv4(String ip) {
