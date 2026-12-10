@@ -19,12 +19,15 @@ import cn.ypbin.starter.i18n.core.I18nUtilInitializer;
 import cn.ypbin.starter.i18n.core.ParamHeaderLocaleResolver;
 import java.util.Locale;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.LocaleResolver;
 
@@ -41,6 +44,7 @@ import org.springframework.web.servlet.LocaleResolver;
 @AutoConfiguration
 @ConditionalOnProperty(prefix = I18nProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(I18nProperties.class)
+@Import(I18nAutoConfiguration.LocaleResolverConfiguration.class)
 public class I18nAutoConfiguration {
 
     /**
@@ -51,13 +55,45 @@ public class I18nAutoConfiguration {
         return new I18nUtilInitializer(messageSource);
     }
 
-    @Bean
-    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-    @ConditionalOnMissingBean(LocaleResolver.class)
+    /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>issue #195 修复后 Locale 解析器由 {@link LocaleResolverConfiguration} 提供。本方法保留原签名
+     * 仅为公开 API 向后兼容：没有 {@code @Bean}，Spring 不会调用它。</p>
+     *
+     * @param properties 国际化配置
+     * @return Locale 解析器
+     * @deprecated 4.4.2 起由 {@link LocaleResolverConfiguration} 提供
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
     public LocaleResolver localeResolver(I18nProperties properties) {
         Locale defaultLocale = StringUtils.hasText(properties.getDefaultLocale())
             ? Locale.forLanguageTag(properties.getDefaultLocale().replace('_', '-'))
             : Locale.getDefault();
         return new ParamHeaderLocaleResolver(properties.getParamName(), properties.getHeaderName(), defaultLocale);
+    }
+
+    /**
+     * 仅 Servlet Web 应用且 classpath 存在 {@link LocaleResolver} 时装配 Locale 解析器。
+     *
+     * <p>用<b>类级</b>条件而不是把 {@code @ConditionalOnWebApplication} 放在 {@code @Bean} 方法上
+     * （issue #195）：外层自动配置类只要被加载，方法返回类型 {@link LocaleResolver} 与
+     * {@link ParamHeaderLocaleResolver} 就会在条件求值/方法内省阶段被链接；纯 WebFlux 场景
+     * （无 spring-webmvc）会因此抛 {@code NoClassDefFoundError}。类级条件先求值、整类跳过，
+     * 方法签名根本不会被内省。</p>
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(LocaleResolver.class)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    static class LocaleResolverConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(LocaleResolver.class)
+        LocaleResolver localeResolver(I18nProperties properties) {
+            Locale defaultLocale = StringUtils.hasText(properties.getDefaultLocale())
+                ? Locale.forLanguageTag(properties.getDefaultLocale().replace('_', '-'))
+                : Locale.getDefault();
+            return new ParamHeaderLocaleResolver(properties.getParamName(), properties.getHeaderName(), defaultLocale);
+        }
     }
 }

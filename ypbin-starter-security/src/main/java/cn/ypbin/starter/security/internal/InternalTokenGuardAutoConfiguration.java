@@ -27,6 +27,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.Ordered;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -72,6 +74,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 // Servlet 专属：WebFlux 应用（网关）既无 HandlerInterceptor 语义也不需要该入站凭证守卫
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @EnableConfigurationProperties(InternalTokenProperties.class)
+@Import(InternalTokenGuardAutoConfiguration.WebMvcConfiguration.class)
 public class InternalTokenGuardAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(InternalTokenGuardAutoConfiguration.class);
@@ -96,13 +99,48 @@ public class InternalTokenGuardAutoConfiguration {
      * @param properties 守卫配置
      * @return 拦截器注册配置
      */
-    @Bean
-    @ConditionalOnClass({HandlerInterceptor.class, WebMvcConfigurer.class})
-    @ConditionalOnMissingBean
+    /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>issue #194 修复后 ENVELOPE 语义由 {@link WebMvcConfiguration} 提供（类级条件保证
+     * webmvc 缺席时整块跳过）。本方法保留原签名仅为公开 API 向后兼容：没有 {@code @Bean}，
+     * Spring 不会调用它。</p>
+     *
+     * @param properties 守卫配置
+     * @return 拦截器注册配置
+     * @deprecated 4.4.2 起由 {@link WebMvcConfiguration} 提供，直接调用不再参与自动装配
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
     public InternalTokenGuardWebMvcConfigurer internalTokenGuardWebMvcConfigurer(
             InternalTokenProperties properties) {
         logEnabledPaths(properties);
         return new InternalTokenGuardWebMvcConfigurer(properties);
+    }
+
+    /**
+     * 仅当 spring-webmvc 在 classpath 时装配 ENVELOPE 语义（issue #194）。
+     *
+     * <p>用<b>类级</b>条件而不是把 {@code @ConditionalOnClass} 放在 {@code @Bean} 方法上：外层类只要
+     * 被加载，方法返回类型 {@link InternalTokenGuardWebMvcConfigurer}（实现 {@code WebMvcConfigurer}）
+     * 就会在条件求值/方法内省阶段被链接，webmvc 缺席时抛 {@code NoClassDefFoundError}。</p>
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({HandlerInterceptor.class, WebMvcConfigurer.class})
+    static class WebMvcConfiguration {
+
+        /**
+         * ENVELOPE 语义：把凭证拦截器挂到配置的路径（默认 {@code /internal/**}）。
+         *
+         * @param properties 守卫配置
+         * @return 拦截器注册配置
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        InternalTokenGuardWebMvcConfigurer internalTokenGuardWebMvcConfigurer(
+                InternalTokenProperties properties) {
+            logEnabledPaths(properties);
+            return new InternalTokenGuardWebMvcConfigurer(properties);
+        }
     }
 
     /**
