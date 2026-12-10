@@ -1,1 +1,2 @@
 cn.ypbin.starter.sentinel.autoconfigure.SentinelAutoConfiguration
+cn.ypbin.starter.sentinel.autoconfigure.SentinelReactiveAutoConfiguration
