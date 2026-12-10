@@ -10,6 +10,109 @@
 ## [未发布]
 
 > 下一开发版 `4.5.0-SNAPSHOT`（向后兼容的新增与修复；破坏性变更须留到下个主版本）。
+> 本段汇总 issue #181–#203、#225 的修复与一批 dependabot 依赖升级。
+
+### 修复
+
+**数据层**
+
+- `StrictTenantLineInnerInterceptor`（#181，P0）：`TenantLineInnerInterceptor#beforePrepare` 以
+  `parserMulti(sql, null)` 改写，`processInsert` 的 `obj` 形参运行时恒为 `null`，导致「实体显式
+  `tenant_id` 与上下文一致」的合法写入被 fail-closed 误杀（核心写入路径崩溃）。改为在 `beforePrepare`
+  捕获 `BoundSql#getParameterObject` 到线程作用域（`finally` 清理），`processInsert` 优先用形参、
+  回退作用域值；`mybatis-plus` 3.5.19 上游已补齐 WHERE 子查询过滤，删除本类重复补丁。
+- `StrictDataPermissionInterceptor`（#182，P0）：上游只对 UPDATE/DELETE 调 `parserMulti`，
+  `INSERT ... SELECT` 的读取来源完全绕过数据权限。新增补全拦截器：`INSERT ... SELECT` 与
+  `VALUES((SELECT ...))` 交给父类追加数据范围；`UPDATE` 带 `getStartJoins()/getJoins()`、`DELETE`
+  带 JOIN / USING / 多目标删除时 fail-closed 拒绝（JOIN 的 ON 可关联无权表）。
+- `RefTextResolver`（#183，P1）：泛型响应体 `R<T>` 的 `@RefText` 永不预加载——`genericContainsRefText`
+  未处理 `TypeVariable`，`collect` 按字段声明类型（擦除为 `Object`）判叶子。改为取类型变量上界并对
+  无上界情形回退「可能含」，叶子判定改用运行时类型。
+
+**网关与负载均衡**
+
+- `GatewayAuthGlobalFilter`（#187，P1 安全）：白名单用未规范化路径匹配，`/api/%2E%2E/admin/secret`、
+  `..%2F`、`//`、`;x=1` 均可绕过前缀判定。改为逐段解码 + 折叠点段 + 丢弃矩阵参数；解码后出现段边界的
+  路径判为不可信（fail-closed）；认证器返回空 Mono 时按未认证拒绝而不是悬挂。
+- `NacosRouteInitializer`（#186，P1）：删除「非本存储管理」的路由时收到 `NotFoundException`，中止整条
+  Flux 链（剩余 id 与刷新事件一起丢失）。改为按「目标状态已达成」处理。
+- `LoadBalancerAutoConfiguration`（#184，P1）：根 context 也注册 `reactorServiceInstanceLoadBalancer`，
+  `PROPERTY_NAME` 取到 `null` ⇒ 所有经负载均衡的调用在取实例时崩溃。抽出
+  `LoadBalancerClientScopedConfiguration`（只由 `LoadBalancerClientSpecification` 引用，在客户端子
+  context 生效）；原公开方法保留签名但不再是 `@Bean`。
+
+**存储与导出**
+
+- `LocalStorageStrategy`（#190，P1 安全）：无扩展名白名单、`objectKey` 未校验真实子路径、`Files.move`
+  跨卷退化为 copy+delete。新增 `FileExtensionPolicy`（默认拒绝可执行/脚本后缀，`allowed-extensions`
+  非空时切白名单模式）、真实路径前缀校验、`ATOMIC_MOVE` 失败回退「写临时文件 + 落盘校验后替换」。
+- `ExcelUtils`（#191，P1）：sheetName 超 31 字符或含非法字符时 POI 抛 `IllegalArgumentException`
+  （对外 500）；`= + - @` 开头的文本单元格存在公式注入。新增 `SheetNameAllocator` 与
+  `FormulaInjectionCellWriteHandler`（只转义文本类型，数值/日期/公式不误伤）。
+
+**安全与登录**
+
+- `SocialStateStore` / `SocialService`（#193，P1 安全）：OAuth state 未与发起平台绑定，为 GitHub 签发的
+  state 可在 GitLab 回调重放。新增 `save(source, state)` / `consume(source, state)` 默认重载，键编码为
+  `<平台标识长度>:<归一化平台>:<state>`（单射，不依赖 state 字符集）；裸原语保留并加警告。
+- 四个切面（#198，P2）：`DistributedLockAspect` / `RateLimitAspect` / `IdempotentAspect` /
+  `TenantIgnoreAspect` 使用 AspectJ 注解表达式，注解挂在接口方法/接口类上且调用方持 JDK 代理时
+  **完全不织入**（锁/限流/幂等/租户忽略静默失效）。改为 `StaticMethodMatcherPointcut` +
+  `MethodInterceptor` + `DefaultPointcutAdvisor`，保留原公开方法签名。
+- `IdentityAutoConfiguration`（#188，P1）：缺 `ContextPropagator<LoginUser>`，`@Async` / 线程池 /
+  虚拟线程拿不到当前用户。新增 `IdentityContext#snapshot/restore` 与 `IdentityContextPropagator`
+  （快照 record 区分「未登录」与「未抓取」）。
+- `DistributedLockAspect`（#199，P2）：`ttl <= 0` 时锁「获取即过期」，此前只在 `autoRenew` 分支校验。
+  改为抢锁前统一 fail-fast。
+- `AccessLogAspect`（#201，P2 安全）：Map/POJO 参数原样进日志、`X-Gateway-Signed` 内部令牌被完整记录。
+  改为按键名递归脱敏（脱敏失败则丢弃该段参数而非输出原文），`mask-headers` 默认清单追加
+  `x-gateway-signed`。
+
+**定时任务、埋点与缓存**
+
+- `JobManager`（#203，P2）：锁键已带时间片，真实窗口是**同一时间片内执行超过锁 TTL**——锁过期后另一节点
+  可抢到同一 key 造成双执行。`JobLock` 新增可选能力 `supportsRenewal()` / `renew()`，执行期间按
+  `TTL/3` 周期续期（下限 1s），续期失败或异常立即停止并 WARN。
+- `TrackIngestService`（#200，P2）：`::ffff:a.b.c.d` 未归一，双栈接入的同一客户端被计成两个来源。
+  改为按内嵌 IPv4 的 `/24` 口径掩码（大小写、完全展开前缀、`%zone` 均识别）。
+
+**自动配置与启动**
+
+- 三个自动配置（#194 / #195 / #196，P2）：`@ConditionalOnClass` / `@ConditionalOnWebApplication` 放在
+  `@Bean` 方法上，缺可选依赖的宿主在方法签名内省阶段抛 `NoClassDefFoundError`。移入**类级条件**的嵌套
+  配置并由外层 `@Import`（`InternalTokenGuardAutoConfiguration`、`I18nAutoConfiguration`、
+  `TenantAutoConfiguration`）。
+- `NacosEnvironmentPostProcessor`（#185，P1）：本类注入的默认值必须早于 ConfigData，那时 yml 尚未加载
+  ⇒ 宿主在 yml 中的同名配置被默认值抢先。拆为「早期（只注入 `spring.profiles.default` 与
+  `spring.config.import`）」+ 新增「晚期 `NacosLateEnvironmentPostProcessor`（其余默认值与 profile
+  校验）」，后者在 ConfigData 之后执行，`addIfAbsent` 才能真正让 yml 生效。
+- `SentinelReactiveAutoConfiguration`（#225，P2）：WebFlux（网关）环境从未注册 `BlockRequestHandler`，
+  熔断响应为 `429 text/plain`，违反 `CONTRACT.md §2.1`。新增 `RBlockRequestHandler`（HTTP 200 +
+  `application/json` + `R.fail(429, ...)`），与 Servlet 侧 `RBlockExceptionHandler` 同口径。
+
+### 变更（可见行为）
+
+- 多预置 profile（dev/test/prod）同时激活的 fail-fast 校验从环境后处理**早期**阶段移到**晚期**（仍发生
+  在启动期），如此 yml 里的 `spring.profiles.active` 也能被校验（#185）。
+- 开启 `ypbin.security.identity` 时新增 `IdentityContextPropagator` Bean（宿主可覆盖）（#188）。
+- `ypbin.log.mask-headers` 默认值追加 `x-gateway-signed`（#201）。
+- `LocalStorageStrategy` 新增 `allowed-extensions` / `blocked-extensions` 配置；后者为**追加**语义，
+  不能通过配置减掉内置拒绝项（要放行内置项请改用白名单模式）（#190）。
+
+### 依赖
+
+- `mybatis-plus` 3.5.18.1 → 3.5.19（上游补齐租户/数据权限拦截器在子查询等场景的过滤，本仓同步调整拦截器适配）
+- `software.amazon.awssdk:bom` 2.59.0 → 2.59.16
+- `spotless-maven-plugin` 3.11.0 → 3.12.0、`springdoc.version` 3.2.0 → 3.2.1、
+  `sms4j` 3.3.5 → 3.3.6、`flatten-maven-plugin` 1.9.0 → 1.10.1、analysis group（Error Prone / NullAway）2 项
+
+### 兼容性提示
+
+- 四个切面不再标注 `@Aspect`：宿主若**完全排除** `ToolsAutoConfiguration` / `TenantAutoConfiguration`
+  并自行 `new` 切面 Bean 指望 `@Aspect` 自动织入，织入会停止（需自行注册 `Advisor`）。公开方法签名均已
+  保留为 `@Deprecated` 兼容壳，`公开 API 向后兼容` 门禁通过。
+- `JobLock` 的 `supportsRenewal()` / `renew()` 为 `default` 方法，自定义 `JobLock` 实现不覆写时保持原有
+  「不续期」行为（二进制与源码兼容）。
 
 ## [4.4.1] - 2026-11-07
 
