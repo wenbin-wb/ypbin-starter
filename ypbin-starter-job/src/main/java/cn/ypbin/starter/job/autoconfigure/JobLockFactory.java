@@ -81,6 +81,8 @@ final class JobLockFactory {
         private final Object lockService;
         private final Method tryLock;
         private final Method unlock;
+        @Nullable
+        private final Method renew;
 
         DelegatingJobLock(Object lockService) {
             this.lockService = lockService;
@@ -89,6 +91,33 @@ final class JobLockFactory {
                 this.unlock = lockService.getClass().getMethod("unlock", String.class, String.class);
             } catch (NoSuchMethodException e) {
                 throw new IllegalStateException("LockService 方法签名不兼容", e);
+            }
+            // 续期是可选能力：底层锁服务没有 renew 时保持「不续期」的既有行为
+            Method renewMethod = null;
+            try {
+                renewMethod = lockService.getClass().getMethod("renew", String.class, String.class, Duration.class);
+            } catch (NoSuchMethodException e) {
+                log.debug("[ypbin-starter] LockService 未提供 renew 方法，任务锁不续期：{}", e.getMessage());
+            }
+            this.renew = renewMethod;
+        }
+
+        @Override
+        public boolean supportsRenewal() {
+            return renew != null;
+        }
+
+        @Override
+        public boolean renew(String key, String owner, Duration ttl) {
+            Method renewMethod = renew;
+            if (renewMethod == null) {
+                return false;
+            }
+            try {
+                return (boolean) renewMethod.invoke(lockService, key, owner, ttl);
+            } catch (ReflectiveOperationException e) {
+                log.warn("[ypbin-starter] 任务锁续期调用失败，按续期失败处理（将停止续期）: {}", e.getMessage(), e);
+                return false;
             }
         }
 

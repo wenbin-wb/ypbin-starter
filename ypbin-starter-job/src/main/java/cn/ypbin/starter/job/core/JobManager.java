@@ -72,6 +72,12 @@ public class JobManager {
 
     private static final Logger log = LoggerFactory.getLogger(JobManager.class);
 
+    /** 续期间隔 = TTL / 该分母：允许连续两次续期失败才真正丢锁。 */
+    private static final int RENEW_INTERVAL_DIVISOR = 3;
+
+    /** 续期间隔下限（毫秒）：再小也只是徒增存储往返。 */
+    private static final long MIN_RENEW_INTERVAL_MILLIS = 1000L;
+
     /** 节点唯一标识（用于分布式锁持有者） */
     private final String nodeId;
     private final TaskScheduler taskScheduler;
@@ -399,6 +405,8 @@ public class JobManager {
             // 内存互斥已消除单节点并发，分布式锁在此承担多节点抢跑仲裁
             String lockKey = null;
             boolean locked = false;
+            AtomicBoolean renewalStopSignal = new AtomicBoolean();
+            ScheduledFuture<?> renewalHandle = null;
             if (guarded) {
                 lockKey = "ypbin:job:" + definition.getId() + ":" + triggerTime.getEpochSecond();
                 // timeoutSeconds 仅作锁 TTL 放大依据（非执行超时）：长任务按「timeoutSeconds + 5」秒持锁，
@@ -406,6 +414,11 @@ public class JobManager {
                 Duration ttl = Duration.ofSeconds(definition.getTimeoutSeconds() > 0
                     ? definition.getTimeoutSeconds() + 5 : 3600);
                 locked = jobLock.tryLock(lockKey, nodeId, ttl);
+                // issue #203：执行时间长于 TTL 时锁会在存储中过期，同时间片内另一节点可抢到 ⇒ 双执行。
+                // 具备续期能力的锁服务在持锁期间周期性推后 TTL；不支持时保持既有行为。
+                if (locked && jobLock.supportsRenewal()) {
+                    renewalHandle = startRenewal(lockKey, ttl, renewalStopSignal);
+                }
                 if (!locked) {
                     listener.onSkip(context);
                     return;
@@ -423,6 +436,11 @@ public class JobManager {
                 log.warn("[ypbin-starter] job execute failed: name={}", definition.getName(), e);
                 listener.onError(context, System.currentTimeMillis() - start, e);
             } finally {
+                // 先停续期再释放：解锁后不再对同一 key 做无谓的存储往返
+                renewalStopSignal.set(true);
+                if (renewalHandle != null) {
+                    renewalHandle.cancel(false);
+                }
                 String currentLockKey = lockKey;
                 if (locked && currentLockKey != null) {
                     jobLock.unlock(currentLockKey, nodeId);
@@ -468,6 +486,50 @@ public class JobManager {
         validate(definition);
     }
 
+    /**
+     * 启动周期性续期（issue #203）：锁 TTL 推后直到任务结束或续期失败。
+     *
+     * <p>续期失败意味着锁已不属于本节点（过期或已被接管），此时必须<strong>显式告警并停止续期</strong>，
+     * 不能静默假装仍持锁——剩余执行时间不再受互斥保护，是需要运维立刻看到的信号。</p>
+     *
+     * @param lockKey    锁键
+     * @param ttl        TTL（每次续期都以完整的 TTL 推后）
+     * @param stopSignal 停止信号（任务退出时置位）
+     * @return 调度句柄；调度失败时为 {@code null}（已告警，任务继续执行）
+     */
+    @Nullable
+    private ScheduledFuture<?> startRenewal(String lockKey, Duration ttl, AtomicBoolean stopSignal) {
+        Duration interval = ttl.dividedBy(RENEW_INTERVAL_DIVISOR);
+        if (interval.toMillis() < MIN_RENEW_INTERVAL_MILLIS) {
+            interval = Duration.ofMillis(MIN_RENEW_INTERVAL_MILLIS);
+        }
+        try {
+            return taskScheduler.scheduleAtFixedRate(() -> {
+                if (stopSignal.get()) {
+                    return;
+                }
+                boolean renewed;
+                try {
+                    renewed = jobLock.renew(lockKey, nodeId, ttl);
+                } catch (RuntimeException e) {
+                    stopSignal.set(true);
+                    log.warn("[ypbin-starter] 任务锁续期异常，已停止续期（锁可能已被接管或存储不可用）：key={}",
+                        lockKey, e);
+                    return;
+                }
+                if (!renewed && !stopSignal.get()) {
+                    stopSignal.set(true);
+                    log.warn("[ypbin-starter] 任务锁续期失败：锁已不属于本节点（可能已过期或被接管），"
+                        + "已停止续期；该任务剩余执行时间不再受互斥保护：key={}", lockKey);
+                }
+            }, interval);
+        } catch (RuntimeException e) {
+            log.warn("[ypbin-starter] 任务锁续期调度失败，本次按不续期执行（长任务可能被重复触发）：key={}",
+                lockKey, e);
+            return null;
+        }
+    }
+
     private void validate(JobDefinition definition) {
         if (definition.getId() == null) {
             throw new IllegalArgumentException("任务 ID 不能为空");
@@ -495,10 +557,34 @@ public class JobManager {
 
     /**
      * 分布式锁抽象：解耦 tools 模块，存在 LockService 时桥接，否则单机无锁。
+     *
+     * <p>续期是<b>可选能力</b>：底层锁服务不支持时 {@link #supportsRenewal()} 返回 {@code false}，
+     * JobManager 不会调度续期任务（issue #203）。</p>
      */
     public interface JobLock {
         boolean tryLock(String key, String owner, Duration ttl);
 
         boolean unlock(String key, String owner);
+
+        /**
+         * 是否支持续期（把锁 TTL 推后）。
+         *
+         * @return 支持时为 {@code true}
+         */
+        default boolean supportsRenewal() {
+            return false;
+        }
+
+        /**
+         * 续期：仅当锁仍属于 {@code owner} 时才延长 TTL。
+         *
+         * @param key   锁键
+         * @param owner 持有者
+         * @param ttl   TTL
+         * @return 续期成功为 {@code true}；不支持或已失去锁为 {@code false}
+         */
+        default boolean renew(String key, String owner, Duration ttl) {
+            return false;
+        }
     }
 }
