@@ -27,6 +27,7 @@ import me.zhyd.oauth.model.AuthResponse;
 import me.zhyd.oauth.model.AuthUser;
 import me.zhyd.oauth.request.AuthRequest;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 /**
@@ -75,11 +76,11 @@ class SocialServiceTest {
         SocialService service = new SocialService(registry, stateStore);
         when(request.login(callback)).thenReturn(success, failure);
 
-        stateStore.save("state-1");
+        stateStore.save("github", "state-1");
         callback.setState("state-1");
         assertThat(service.login("github", callback)).isSameAs(user);
 
-        stateStore.save("state-2");
+        stateStore.save("github", "state-2");
         callback.setState("state-2");
         assertThatExceptionOfType(SocialException.class)
             .isThrownBy(() -> service.login("github", callback))
@@ -114,7 +115,7 @@ class SocialServiceTest {
         SocialService service = new SocialService(registry, stateStore);
         when(request.login(callback)).thenReturn(AuthResponse.<AuthUser>builder().code(2000).data(user).build());
 
-        stateStore.save("state-1");
+        stateStore.save("github", "state-1");
         callback.setState("state-1");
         assertThat(service.login("github", callback)).isSameAs(user);
 
@@ -122,6 +123,35 @@ class SocialServiceTest {
         assertThatExceptionOfType(SocialException.class)
             .isThrownBy(() -> service.login("github", callback))
             .withMessageContaining("state 无效");
+    }
+
+    @Test
+    void shouldRejectStateIssuedForAnotherSource() {
+        SocialRequestRegistry registry = new DefaultSocialRequestRegistry();
+        AuthRequest github = Mockito.mock(AuthRequest.class);
+        AuthRequest gitlab = Mockito.mock(AuthRequest.class);
+        registry.register("github", github);
+        registry.register("gitlab", gitlab);
+        InMemorySocialStateStore stateStore = new InMemorySocialStateStore();
+        SocialService service = new SocialService(registry, stateStore);
+        ArgumentCaptor<String> issuedState = ArgumentCaptor.forClass(String.class);
+        when(github.authorize(issuedState.capture())).thenReturn("https://github.com/login/oauth/authorize");
+
+        service.authorizeUrl("github");
+        AuthCallback callback = new AuthCallback();
+        callback.setCode("code-1");
+        callback.setState(issuedState.getValue());
+
+        // GitHub 流程签发的 state 不得在 GitLab 回调里通过，且失败的重放不消耗原平台的 state
+        assertThatExceptionOfType(SocialException.class)
+            .isThrownBy(() -> service.login("gitlab", callback))
+            .withMessageContaining("state 无效");
+        Mockito.verify(gitlab, Mockito.never()).login(callback);
+
+        // 同平台（平台标识大小写不同也归一化）正常通过
+        AuthUser user = new AuthUser();
+        when(github.login(callback)).thenReturn(AuthResponse.<AuthUser>builder().code(2000).data(user).build());
+        assertThat(service.login("GitHub", callback)).isSameAs(user);
     }
 
     private static AuthRequestProvider provider(String source, AuthRequest request) {

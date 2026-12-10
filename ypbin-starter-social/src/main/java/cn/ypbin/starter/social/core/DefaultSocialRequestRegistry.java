@@ -17,7 +17,6 @@ package cn.ypbin.starter.social.core;
 
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -112,10 +111,7 @@ public class DefaultSocialRequestRegistry implements SocialRequestRegistry {
     }
 
     private static String normalize(String source) {
-        if (source == null || source.isBlank()) {
-            throw new IllegalArgumentException("第三方登录平台标识不能为空");
-        }
-        return source.trim().toLowerCase(Locale.ROOT);
+        return SocialRequestRegistry.normalizeSource(source);
     }
 
     private static AuthRequest requireRequest(AuthRequest request) {

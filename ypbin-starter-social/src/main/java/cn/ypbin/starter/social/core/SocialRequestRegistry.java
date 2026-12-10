@@ -15,6 +15,7 @@
  */
 package cn.ypbin.starter.social.core;
 
+import java.util.Locale;
 import java.util.Set;
 import me.zhyd.oauth.request.AuthRequest;
 import org.jspecify.annotations.Nullable;
@@ -28,6 +29,23 @@ import org.jspecify.annotations.Nullable;
  * @since 2026-08-08
  */
 public interface SocialRequestRegistry {
+
+    /**
+     * 归一化平台标识：去首尾空白并转小写。
+     *
+     * <p>注册表键与 OAuth {@code state} 作用域键共用本口径——若两处口径分叉，会出现「授权时用
+     * {@code GitHub}、回调时用 {@code github}」被判成两个平台：轻则 state 校验恒失败，重则绑定失效、
+     * 跨平台重放重新可行。</p>
+     *
+     * @param source 平台标识（可空：由调用方决定是否先校验）
+     * @return 归一化后的平台标识
+     */
+    static String normalizeSource(@Nullable String source) {
+        if (source == null || source.isBlank()) {
+            throw new IllegalArgumentException("第三方登录平台标识不能为空");
+        }
+        return source.trim().toLowerCase(Locale.ROOT);
+    }
 
     /**
      * 注册或替换指定平台的授权请求。
