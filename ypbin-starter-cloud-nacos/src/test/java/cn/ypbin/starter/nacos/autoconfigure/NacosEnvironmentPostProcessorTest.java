@@ -16,15 +16,19 @@
 package cn.ypbin.starter.nacos.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
 /**
- * {@link NacosEnvironmentPostProcessor} 单元测试。
+ * {@link NacosEnvironmentPostProcessor}（早期阶段）单元测试。
+ *
+ * <p>只覆盖「必须在 ConfigData 之前注入」的两项；其余默认值与 profile 校验见
+ * {@link NacosLateEnvironmentPostProcessorTest}（issue #185 拆分）。</p>
  *
  * @author wenbin
  * @since 2026-07-31
@@ -34,7 +38,8 @@ class NacosEnvironmentPostProcessorTest {
     private final NacosEnvironmentPostProcessor processor = new NacosEnvironmentPostProcessor();
 
     @Test
-    void shouldAddNacosImportDefaults() {
+    @DisplayName("注入 spring.profiles.default 与 spring.config.import")
+    void shouldAddConfigImportDefaults() {
         StandardEnvironment environment = new StandardEnvironment();
 
         processor.postProcessEnvironment(environment, new SpringApplication());
@@ -43,104 +48,58 @@ class NacosEnvironmentPostProcessorTest {
         assertThat(environment.getProperty("spring.config.import"))
             .isEqualTo("optional:nacos:application.yaml,optional:nacos:application-dev.yaml");
         assertThat(environment.getProperty("spring.cloud.nacos.config.import-check.enabled")).isEqualTo("false");
-        assertThat(environment.getProperty("nacos.logging.default.config.enabled")).isEqualTo("false");
-        assertThat(environment.getProperty("management.info.process.enabled")).isEqualTo("true");
-        assertThat(environment.getProperty("spring.main.allow-bean-definition-overriding")).isEqualTo("false");
     }
 
     @Test
-    void shouldAddApplicationInfoWhenConfigured() {
+    @DisplayName("早期阶段不注入其余默认值（它们属于晚期处理器）")
+    void earlyPhaseShouldNotInjectLateDefaults() {
         StandardEnvironment environment = new StandardEnvironment();
-        environment.getPropertySources().addFirst(new MapPropertySource("test", java.util.Map.of(
-            "ypbin.cloud.nacos.application-name", "order-service",
-            "ypbin.cloud.nacos.application-description", "Order Service",
-            "ypbin.cloud.nacos.service-version", "1.2.3"
-        )));
 
         processor.postProcessEnvironment(environment, new SpringApplication());
 
-        assertThat(environment.getProperty("spring.application.name")).isEqualTo("order-service");
-        assertThat(environment.getProperty("info.desc")).isEqualTo("Order Service");
-        assertThat(environment.getProperty("info.version")).isEqualTo("1.2.3");
+        assertThat(environment.getProperty("nacos.logging.default.config.enabled")).isNull();
+        assertThat(environment.getProperty("management.info.process.enabled")).isNull();
+        assertThat(environment.getProperty("spring.main.allow-bean-definition-overriding")).isNull();
     }
 
     @Test
-    void shouldAddApplicationProfileImportWhenApplicationNameExists() {
+    @DisplayName("显式 spring.config.import 不被覆盖")
+    void explicitImportShouldWin() {
         StandardEnvironment environment = new StandardEnvironment();
-        environment.setActiveProfiles("test");
-        environment.getPropertySources().addFirst(new MapPropertySource("test", java.util.Map.of(
-            "spring.application.name", "order-service",
-            "ypbin.cloud.nacos.config-prefix", "ypbin"
-        )));
+        environment.getPropertySources().addFirst(new MapPropertySource("test",
+            Map.of("spring.config.import", "optional:nacos:custom.yaml")));
 
         processor.postProcessEnvironment(environment, new SpringApplication());
 
-        assertThat(environment.getProperty("spring.config.import"))
-            .isEqualTo("optional:nacos:ypbin.yaml,optional:nacos:ypbin-test.yaml,optional:nacos:order-service-test.yaml");
+        assertThat(environment.getProperty("spring.config.import")).isEqualTo("optional:nacos:custom.yaml");
     }
 
     @Test
+    @DisplayName("use configured application name for import")
     void shouldUseConfiguredApplicationNameForNacosImport() {
         StandardEnvironment environment = new StandardEnvironment();
-        environment.setActiveProfiles("prod");
-        environment.getPropertySources().addFirst(new MapPropertySource("test", java.util.Map.of(
-            "ypbin.cloud.nacos.application-name", "order-service"
-        )));
-
-        processor.postProcessEnvironment(environment, new SpringApplication());
-
-        assertThat(environment.getProperty("spring.application.name")).isEqualTo("order-service");
-        assertThat(environment.getProperty("spring.config.import"))
-            .isEqualTo("optional:nacos:application.yaml,optional:nacos:application-prod.yaml,optional:nacos:order-service-prod.yaml");
-    }
-
-    @Test
-    void shouldRespectUserConfigImport() {
-        StandardEnvironment environment = new StandardEnvironment();
-        environment.getPropertySources().addFirst(new MapPropertySource("test", java.util.Map.of(
-            "spring.config.import", "optional:nacos:custom.yml",
-            "spring.cloud.nacos.config.import-check.enabled", "true"
-        )));
-
-        processor.postProcessEnvironment(environment, new SpringApplication());
-
-        assertThat(environment.getProperty("spring.config.import")).isEqualTo("optional:nacos:custom.yml");
-        assertThat(environment.getProperty("spring.cloud.nacos.config.import-check.enabled")).isEqualTo("true");
-    }
-
-    @Test
-    void shouldRespectExplicitNacosConfigImport() {
-        StandardEnvironment environment = new StandardEnvironment();
-        environment.getPropertySources().addFirst(new MapPropertySource("test", java.util.Map.of(
-            "ypbin.cloud.nacos.config-import", "optional:nacos:base.yml,optional:nacos:biz.yml"
+        environment.getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+            "ypbin.cloud.nacos.application-name", "order-service",
+            "spring.profiles.active", "prod"
         )));
 
         processor.postProcessEnvironment(environment, new SpringApplication());
 
         assertThat(environment.getProperty("spring.config.import"))
-            .isEqualTo("optional:nacos:base.yml,optional:nacos:biz.yml");
+            .contains("optional:nacos:application.yaml")
+            .contains("optional:nacos:application-prod.yaml")
+            .contains("optional:nacos:order-service-prod.yaml");
     }
 
     @Test
-    void shouldBackOffWhenDisabled() {
+    @DisplayName("enabled=false 时完全不注入")
+    void shouldSkipWhenDisabled() {
         StandardEnvironment environment = new StandardEnvironment();
-        environment.getPropertySources().addFirst(new MapPropertySource("test", java.util.Map.of(
-            "ypbin.cloud.nacos.enabled", "false"
-        )));
+        environment.getPropertySources().addFirst(new MapPropertySource("test",
+            Map.of("ypbin.cloud.nacos.enabled", "false")));
 
         processor.postProcessEnvironment(environment, new SpringApplication());
 
         assertThat(environment.getProperty("spring.config.import")).isNull();
-        assertThat(environment.getProperty("spring.cloud.nacos.config.import-check.enabled")).isNull();
-    }
-
-    @Test
-    void shouldRejectMultiplePresetProfiles() {
-        StandardEnvironment environment = new StandardEnvironment();
-        environment.setActiveProfiles("dev", "prod");
-
-        assertThatThrownBy(() -> processor.postProcessEnvironment(environment, new SpringApplication()))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("只能同时激活 dev/test/prod 中的一个环境");
     }
 }

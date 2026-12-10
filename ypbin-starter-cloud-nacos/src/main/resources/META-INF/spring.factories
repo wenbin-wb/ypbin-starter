@@ -1,2 +1,3 @@
 org.springframework.boot.EnvironmentPostProcessor=\
-cn.ypbin.starter.nacos.autoconfigure.NacosEnvironmentPostProcessor
+cn.ypbin.starter.nacos.autoconfigure.NacosEnvironmentPostProcessor,\
+cn.ypbin.starter.nacos.autoconfigure.NacosLateEnvironmentPostProcessor
