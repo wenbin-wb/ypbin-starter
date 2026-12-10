@@ -123,6 +123,30 @@ public class StorageProperties {
         /** 访问域名前缀（拼接生成 URL） */
         private String domain = "";
 
+        /**
+         * 允许上传的扩展名白名单（小写、不含点，如 {@code png}）。
+         *
+         * <p>非空时<b>只放行</b>列出的扩展名（白名单优先于黑名单，无扩展名的文件同样被拒绝）；
+         * 为空时退回黑名单模式，内置拒绝可执行/脚本后缀。</p>
+         */
+        private List<String> allowedExtensions = new ArrayList<>();
+
+        /**
+         * 额外拒绝的扩展名黑名单（小写、不含点）。
+         *
+         * <p>语义是<b>追加</b>到内置拒绝集合（{@code jsp}/{@code php}/{@code sh}/{@code exe} 等），
+         * 不能借此放行内置项；确需上传此类文件时用 {@link #allowedExtensions} 显式白名单。</p>
+         */
+        private List<String> blockedExtensions = new ArrayList<>();
+
+        /**
+         * 上传临时文件目录；为空表示与目标文件同目录（同一文件系统，移入为原子操作）。
+         *
+         * <p>指向独立挂载点（如内存盘）时临时目录与存储根目录可能不在同一文件系统，
+         * 此时策略会自动回退为「复制到目标目录 + 原子改名」并输出 WARN，不会留下残缺文件。</p>
+         */
+        private String tmpDir = "";
+
         public String getPlatform() {
             return platform;
         }
@@ -153,6 +177,30 @@ public class StorageProperties {
 
         public void setDomain(String domain) {
             this.domain = domain;
+        }
+
+        public List<String> getAllowedExtensions() {
+            return allowedExtensions;
+        }
+
+        public void setAllowedExtensions(List<String> allowedExtensions) {
+            this.allowedExtensions = allowedExtensions;
+        }
+
+        public List<String> getBlockedExtensions() {
+            return blockedExtensions;
+        }
+
+        public void setBlockedExtensions(List<String> blockedExtensions) {
+            this.blockedExtensions = blockedExtensions;
+        }
+
+        public String getTmpDir() {
+            return tmpDir;
+        }
+
+        public void setTmpDir(String tmpDir) {
+            this.tmpDir = tmpDir;
         }
     }
 
