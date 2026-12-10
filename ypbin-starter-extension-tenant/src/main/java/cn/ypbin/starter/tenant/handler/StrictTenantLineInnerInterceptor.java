@@ -19,6 +19,7 @@ import cn.ypbin.starter.core.exception.BusinessException;
 import com.baomidou.mybatisplus.extension.plugins.handler.TenantLineHandler;
 import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
 import java.lang.reflect.Method;
+import java.sql.Connection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,11 +27,12 @@ import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.LongValue;
 import net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList;
 import net.sf.jsqlparser.schema.Column;
-import net.sf.jsqlparser.statement.delete.Delete;
 import net.sf.jsqlparser.statement.insert.Insert;
 import net.sf.jsqlparser.statement.select.Values;
 import net.sf.jsqlparser.statement.update.Update;
 import net.sf.jsqlparser.statement.update.UpdateSet;
+import org.apache.ibatis.executor.statement.StatementHandler;
+import org.apache.ibatis.mapping.BoundSql;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -52,18 +54,67 @@ import org.jspecify.annotations.Nullable;
  * 并给出修复指引。跨租户写入仍走 {@code @TenantIgnore}/{@code TenantContext.executeIgnore}
  * （{@code ignoreTable} 命中时本校验不介入，显式值原样保留）。</p>
  *
- * <p><b>WHERE 子查询：</b>MyBatis-Plus 只在 SELECT 的 {@code PlainSelect} 里处理 WHERE 子查询，
- * {@code UPDATE}/{@code DELETE} 的 WHERE 直接交给租户条件拼接——{@code ... WHERE id IN
- * (SELECT id FROM other_table)} 里的子查询不会追加租户条件，等于让当前租户按其它租户的数据
- * 决定改/删哪些行（越权读 + 跨租户命中）。本类在父类改写前先对 WHERE 做一次子查询处理。</p>
+ * <p><b>WHERE 子查询（4.4.1 起补，MyBatis-Plus 3.5.19 起由上游覆盖）：</b>{@code 3.5.18.1} 下
+ * MyBatis-Plus 只在 SELECT 的 {@code PlainSelect} 里处理 WHERE 子查询，{@code UPDATE}/{@code DELETE}
+ * 的 WHERE 会被直接交给租户条件拼接——{@code ... WHERE id IN (SELECT id FROM other_table)} 里的
+ * 子查询不追加租户条件，等于让当前租户按其它租户的数据决定改/删哪些行（越权读 + 跨租户命中）。
+ * {@code 3.5.19} 的上游 {@code TenantLineInnerInterceptor#processUpdate/processDelete} 已内置
+ * {@code processSelectExpression} 处理这两种语句的 WHERE 子查询，<strong>本类不再重复处理</strong>
+ * ——重复处理会让子查询 WHERE 变成 {@code ... AND tenant_id = 1 AND tenant_id = 1}（语义不变但
+ * SQL 冗余，且断言会与上游行为冲突）。</p>
+ *
+ * <p><b>INSERT 参数对象（4.4.1 起）：</b>{@code TenantLineInnerInterceptor#beforePrepare} 调用
+ * {@code parserMulti(sql, null)}（字节码 {@code aconst_null}），因此所有 {@code processXxx} 收到的
+ * {@code obj} 形参<strong>运行时恒为 {@code null}</strong>，无法据此读取实体上的显式租户值。
+ * 本类在 {@link #beforePrepare} 里把 {@code BoundSql#getParameterObject()} 存入 {@code ThreadLocal}
+ * 供 {@link #processInsert} 取用，并在 {@code finally} 中清理，避免线程复用污染。</p>
  *
  * @author wenbin
  * @since 2026-11-06
  */
 public class StrictTenantLineInnerInterceptor extends TenantLineInnerInterceptor {
 
+    /**
+     * 当前 SQL 的参数对象：由 {@link #beforePrepare} 写入，仅在本次 prepared 阶段内可见。
+     *
+     * <p>上游把 {@code processXxx} 的 {@code obj} 恒传 {@code null}，这是读取「实体显式租户值」的唯一来源。</p>
+     */
+    private static final ThreadLocal<@Nullable Object> CURRENT_PARAMETER_OBJECT = new ThreadLocal<>();
+
     public StrictTenantLineInnerInterceptor(TenantLineHandler tenantLineHandler) {
         super(tenantLineHandler);
+    }
+
+    /**
+     * 在父类改写 SQL 前捕获本次语句的参数对象，供 {@link #processInsert} 读取显式租户值。
+     *
+     * @param statementHandler   语句处理器（提供 {@link BoundSql}）
+     * @param connection         数据库连接
+     * @param transactionTimeout 事务超时（父类约定）
+     */
+    @Override
+    public void beforePrepare(StatementHandler statementHandler, Connection connection, Integer transactionTimeout) {
+        BoundSql boundSql = statementHandler.getBoundSql();
+        executeWithParameterObject(boundSql == null ? null : boundSql.getParameterObject(),
+            () -> super.beforePrepare(statementHandler, connection, transactionTimeout));
+    }
+
+    /**
+     * 在给定参数对象的作用域内执行改写动作，结束后无条件清理 {@link #CURRENT_PARAMETER_OBJECT}。
+     *
+     * <p>包级可见：生产路径由 {@link #beforePrepare} 调用，测试用它复现「上游把 {@code obj}
+     * 传成 {@code null}」的真实调用形态。</p>
+     *
+     * @param parameterObject 本次语句的参数对象
+     * @param action          改写动作
+     */
+    static void executeWithParameterObject(@Nullable Object parameterObject, Runnable action) {
+        CURRENT_PARAMETER_OBJECT.set(parameterObject);
+        try {
+            action.run();
+        } finally {
+            CURRENT_PARAMETER_OBJECT.remove();
+        }
     }
 
     /**
@@ -72,7 +123,7 @@ public class StrictTenantLineInnerInterceptor extends TenantLineInnerInterceptor
      * @param insert 待改写语句
      * @param index  语句序号（父类约定）
      * @param sql    原始 SQL
-     * @param obj    参数对象（MyBatis 传入的实体；用于读取显式租户值）
+     * @param obj    参数对象（上游恒传 {@code null}，因此回退到 {@link #CURRENT_PARAMETER_OBJECT}）
      */
     @Override
     protected void processInsert(Insert insert, int index, String sql, Object obj) {
@@ -91,7 +142,7 @@ public class StrictTenantLineInnerInterceptor extends TenantLineInnerInterceptor
         }
 
         Long contextTenant = currentTenant(handler);
-        Long declaredTenant = declaredTenant(insert, tenantIndex, obj);
+        Long declaredTenant = declaredTenant(insert, tenantIndex, parameterObject(obj));
         if (contextTenant == null || declaredTenant == null || !contextTenant.equals(declaredTenant)) {
             throw new BusinessException("INSERT 显式携带的 " + tenantColumn + "=" + describe(declaredTenant)
                 + " 与当前租户上下文 " + describe(contextTenant) + " 不一致或无法校验，已拒绝执行；"
@@ -118,16 +169,18 @@ public class StrictTenantLineInnerInterceptor extends TenantLineInnerInterceptor
                 }
             }
         }
-        // 父类只处理 SELECT 的 WHERE 子查询与 UPDATE 的 SET 值子查询，WHERE 里的子查询需在此补处理
-        processWhereSubSelect(update.getWhere(), (String) obj);
+        // WHERE 子查询由父类 3.5.19 起的 processSelectExpression 处理，此处不再重复追加（否则条件重复）
         super.processUpdate(update, index, sql, obj);
     }
 
-    @Override
-    protected void processDelete(Delete delete, int index, String sql, Object obj) {
-        // 同 processUpdate：DELETE 的 WHERE 子查询默认不会被追加租户条件
-        processWhereSubSelect(delete.getWhere(), (String) obj);
-        super.processDelete(delete, index, sql, obj);
+    /**
+     * 取本次语句的实际参数对象：优先用 MyBatis 传入的形参，为空时回退到 {@link #beforePrepare} 捕获值。
+     *
+     * @param obj 父类传入的参数对象（上游恒为 {@code null}）
+     * @return 参数对象；两者都取不到时为 {@code null}
+     */
+    private static @Nullable Object parameterObject(@Nullable Object obj) {
+        return obj != null ? obj : CURRENT_PARAMETER_OBJECT.get();
     }
 
     private static int indexOfColumn(@Nullable List<Column> columns, String tenantColumn) {
