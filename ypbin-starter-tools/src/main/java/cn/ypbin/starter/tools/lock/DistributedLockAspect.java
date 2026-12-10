@@ -109,11 +109,12 @@ public class DistributedLockAspect {
             }
         }
 
-        // fail-fast：续期配置错误（ttl<=0、显式间隔>=ttl）必须在抢锁前暴露，否则「抢到锁才发现配错」
+        // fail-fast：ttl 非正时锁「获取即过期」，互斥语义完全失效，必须在抢锁前拒绝
+        Duration ttl = resolveTtl(distributedLock);
+        // fail-fast：续期配置错误（显式间隔>=ttl）必须在抢锁前暴露，否则「抢到锁才发现配错」
         Duration renewInterval = resolveRenewInterval(distributedLock);
 
         String owner = UUID.randomUUID().toString();
-        Duration ttl = Duration.ofSeconds(distributedLock.ttl());
 
         boolean locked = acquire(key, owner, ttl, distributedLock);
         if (!locked) {
@@ -136,6 +137,26 @@ public class DistributedLockAspect {
     }
 
     /**
+     * 解析并校验锁的 TTL。
+     *
+     * <p>{@code ttl <= 0} 时锁在存储中「获取即过期」：本线程随后写入的临界区保护形同虚设
+     * （下一条语句就可能被另一实例同时执行），且释放阶段必然失败。这类误配（含由配置生成注解值的
+     * 场景）必须在抢锁前拒绝，不能进入临界区后再暴露。</p>
+     *
+     * @param lock 注解
+     * @return 有效的 TTL
+     * @throws IllegalArgumentException ttl 非正
+     */
+    static Duration resolveTtl(DistributedLock lock) {
+        long ttlSeconds = lock.ttl();
+        if (ttlSeconds <= 0) {
+            throw new IllegalArgumentException("@DistributedLock.ttl 必须为正数：ttl=" + ttlSeconds
+                + "（为 0 或负数时锁会被获取后立即过期，互斥语义完全失效）");
+        }
+        return Duration.ofSeconds(ttlSeconds);
+    }
+
+    /**
      * 解析并校验自动续期间隔；未开启 {@code autoRenew} 时返回 {@code null}（不注册任何调度）。
      *
      * @param lock 注解
@@ -148,9 +169,6 @@ public class DistributedLockAspect {
             return null;
         }
         long ttlSeconds = lock.ttl();
-        if (ttlSeconds <= 0) {
-            throw new IllegalStateException("@DistributedLock.ttl 必须为正数才能自动续期：ttl=" + ttlSeconds);
-        }
         int configured = lock.renewIntervalSeconds();
         if (configured < 0) {
             throw new IllegalStateException("@DistributedLock.renewIntervalSeconds 不能为负数："
