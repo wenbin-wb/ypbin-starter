@@ -19,11 +19,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import cn.ypbin.starter.gateway.auth.GatewayAuthProvider;
 import cn.ypbin.starter.gateway.auth.GatewayAuthResult;
+import java.net.URI;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.server.RequestPath;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.server.ServerWebExchange;
@@ -164,6 +168,75 @@ class GatewayAuthGlobalFilterTest {
         GatewayAuthProvider provider = exchange -> Mono.just(GatewayAuthResult.failure("未登录"));
         GatewayAuthGlobalFilter filter = new GatewayAuthGlobalFilter(provider,
             JsonMapper.builder().build(), java.util.List.of("/actuator/**"), "X-Gateway-Signed", "s3cret");
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/demo"));
+
+        filter.filter(exchange, e -> Mono.empty()).as(StepVerifier::create).verifyComplete();
+
+        exchange.getResponse().getBodyAsString().as(StepVerifier::create)
+            .expectNextMatches(body -> body.contains("401"))
+            .verifyComplete();
+    }
+
+    // ---------------------------------------------------------------- 白名单路径规范化（issue #187）
+
+    @Test
+    void encodedDotDotShouldBeNormalizedOutOfWhitelistPrefix() {
+        // /api/%2E%2E/admin/secret 解码后是 /admin/secret：不得再按 /api/** 判定为白名单
+        assertThat(whitelistCandidatePath("/api/%2E%2E/admin/secret")).isEqualTo("/admin/secret");
+    }
+
+    @Test
+    void encodedSlashShouldMakePathUntrusted() {
+        // %2F 解码后多出段边界，下游会访问 /admin，白名单前缀匹配不可信 ⇒ 判定为不可信
+        assertThat(whitelistCandidatePath("/api/..%2Fadmin")).isNull();
+        assertThat(whitelistCandidatePath("/api/a%5Cb")).isNull();
+    }
+
+    @Test
+    void untrustedPathShouldNeverMatchWhitelist() {
+        AtomicBoolean authCalled = new AtomicBoolean();
+        GatewayAuthProvider provider = exchange -> {
+            authCalled.set(true);
+            return Mono.just(GatewayAuthResult.failure("未登录"));
+        };
+        GatewayAuthGlobalFilter filter = new GatewayAuthGlobalFilter(provider,
+            JsonMapper.builder().build(), List.of("/api/**"), null, null);
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.method(HttpMethod.GET, URI.create("/api/..%2Fadmin")));
+
+        filter.filter(exchange, e -> {
+            throw new AssertionError("不可信路径不得进入白名单分支");
+        }).as(StepVerifier::create).verifyComplete();
+
+        assertThat(authCalled).as("不可信路径必须走鉴权（fail-closed）").isTrue();
+    }
+
+    private static String whitelistCandidatePath(String rawPath) {
+        return GatewayAuthGlobalFilter.whitelistCandidatePath(RequestPath.parse(rawPath, "/"));
+    }
+
+    @Test
+    void normalizedRedundantSegmentsShouldStillMatchExcludePath() {
+        AtomicBoolean chained = new AtomicBoolean();
+        GatewayAuthGlobalFilter filter = new GatewayAuthGlobalFilter(
+            exchange -> Mono.just(GatewayAuthResult.failure("不应被调用")),
+            JsonMapper.builder().build(), List.of("/api/**"), null, null);
+
+        // 双斜杠、点段、矩阵参数在规范化后都应回到 /api/demo
+        for (String raw : List.of("/api//demo", "/api/./demo", "/api/demo;x=1")) {
+            MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get(raw));
+            filter.filter(exchange, e -> {
+                chained.set(true);
+                return Mono.empty();
+            }).as(StepVerifier::create).verifyComplete();
+            assertThat(chained).as("规范化后仍应命中白名单: " + raw).isTrue();
+            chained.set(false);
+        }
+    }
+
+    @Test
+    void emptyAuthResultShouldBeRejectedInsteadOfHanging() {
+        GatewayAuthGlobalFilter filter = new GatewayAuthGlobalFilter(
+            exchange -> Mono.empty(), JsonMapper.builder().build(), List.of(), null, null);
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/demo"));
 
         filter.filter(exchange, e -> Mono.empty()).as(StepVerifier::create).verifyComplete();
