@@ -56,6 +56,13 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- Reactive 侧统一拒绝响应需要 ServerResponse / ServerWebExchange（可选）：仅网关应用需要 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webflux</artifactId>
+            <optional>true</optional>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-configuration-processor</artifactId>
@@ -66,11 +73,17 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
-        <!-- 测试用 MockHttpServletResponse 需要 spring-web（MediaType 等） -->
+        <!-- 测试用 ReactiveWebApplicationContextRunner 需要 WebFlux 在 classpath -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Servlet 与 Reactive 两侧的共同依赖：MediaType / ServerHttpResponse 等（可选，宿主自带） -->
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-web</artifactId>
-            <scope>test</scope>
+            <optional>true</optional>
         </dependency>
         <!-- 测试序列化 R.timestamp（LocalDateTime）由 Jackson 3 内置 JavaTime 支持，无需额外模块 -->
         <!-- IT（SentinelFlowIT）真启动 Web 服务，需要 web starter；常驻 test 作用域，
