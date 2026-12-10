@@ -22,6 +22,7 @@ import cn.ypbin.starter.datapermission.aspect.DataPermissionPointcut;
 import cn.ypbin.starter.datapermission.core.DataPermissionContextPropagator;
 import cn.ypbin.starter.datapermission.core.DataScopeHandler;
 import cn.ypbin.starter.datapermission.handler.DataScopeMultiHandler;
+import cn.ypbin.starter.datapermission.interceptor.StrictDataPermissionInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.DataPermissionInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.InnerInterceptor;
 import org.slf4j.Logger;
@@ -71,7 +72,7 @@ public class DataPermissionAutoConfiguration {
         return new InnerInterceptorProvider() {
             @Override
             public InnerInterceptor getInnerInterceptor() {
-                return new DataPermissionInterceptor(new DataScopeMultiHandler(dataScopeHandler));
+                return new StrictDataPermissionInterceptor(new DataScopeMultiHandler(dataScopeHandler));
             }
 
             @Override
