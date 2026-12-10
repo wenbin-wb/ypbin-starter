@@ -97,6 +97,20 @@ public class IdentityAutoConfiguration {
     }
 
     /**
+     * 身份上下文的跨线程传播器（issue #188）。
+     *
+     * <p>不注册时 {@code @Async} / 线程池 / 虚拟线程拿不到当前登录用户，异步业务会静默以「未登录」
+     * 身份运行。仅依赖 core 的 {@code ContextPropagator} 接口，无额外可选依赖。</p>
+     *
+     * @return 身份上下文传播器
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public IdentityContextPropagator identityContextPropagator() {
+        return new IdentityContextPropagator();
+    }
+
+    /**
      * 「identity 模式 + 本地登录端点」冲突的启动告警装配。
      *
      * <p><b>为什么单独成嵌套配置类并带类级条件</b>：{@link RequestMappingHandlerMapping} 来自
