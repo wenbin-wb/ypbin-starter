@@ -37,6 +37,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 /**
  * 多租户自动配置。
@@ -52,6 +54,7 @@ import org.springframework.context.annotation.Bean;
 @ConditionalOnClass(TenantLineInnerInterceptor.class)
 @ConditionalOnProperty(prefix = TenantProperties.PREFIX, name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(TenantProperties.class)
+@Import(TenantAutoConfiguration.ContextPropagationConfiguration.class)
 public class TenantAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(TenantAutoConfiguration.class);
@@ -105,15 +108,31 @@ public class TenantAutoConfiguration {
      * Reactor 3.5+ 在每次线程切换时自动快照/还原租户上下文，保持隔离。
      * 仅在 context-propagation 在 classpath 时生效。
      */
-    @Bean
-    @ConditionalOnClass(ThreadLocalAccessor.class)
-    @ConditionalOnMissingBean(TenantThreadLocalAccessor.class)
-    public TenantThreadLocalAccessor tenantThreadLocalAccessor() {
-        TenantThreadLocalAccessor accessor = new TenantThreadLocalAccessor();
-        // 显式注册到全局 ContextRegistry，不依赖 ObservationAutoConfiguration 的执行顺序；
-        // ContextRegistry 支持重复注册同一 key（幂等）
-        ContextRegistry.getInstance().registerThreadLocalAccessor(accessor);
-        log.debug("[ypbin-tenant] TenantThreadLocalAccessor registered to ContextRegistry");
-        return accessor;
+    /**
+     * 仅当 context-propagation 与 ContextRegistry 都在 classpath 时装配 Reactor 跨线程租户透传。
+     *
+     * <p>用<b>类级</b>条件而不是把 {@code @ConditionalOnClass} 放在 {@code @Bean} 方法上（issue #196）：
+     * 外层类只要加载，方法体与方法签名引用的 {@link ContextRegistry} 就会在条件求值/内省阶段被链接；
+     * 未引入 micrometer context-propagation 的宿主会抛 {@code NoClassDefFoundError}。</p>
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({ThreadLocalAccessor.class, ContextRegistry.class})
+    static class ContextPropagationConfiguration {
+
+        /**
+         * Reactor 跨线程租户传播：注册 {@link ThreadLocalAccessor} 到全局 {@link ContextRegistry}。
+         *
+         * @return 租户上下文访问器
+         */
+        @Bean
+        @ConditionalOnMissingBean(TenantThreadLocalAccessor.class)
+        TenantThreadLocalAccessor tenantThreadLocalAccessor() {
+            TenantThreadLocalAccessor accessor = new TenantThreadLocalAccessor();
+            // 显式注册到全局 ContextRegistry，不依赖 ObservationAutoConfiguration 的执行顺序；
+            // ContextRegistry 支持重复注册同一 key（幂等）
+            ContextRegistry.getInstance().registerThreadLocalAccessor(accessor);
+            log.debug("[ypbin-tenant] TenantThreadLocalAccessor registered to ContextRegistry");
+            return accessor;
+        }
     }
 }

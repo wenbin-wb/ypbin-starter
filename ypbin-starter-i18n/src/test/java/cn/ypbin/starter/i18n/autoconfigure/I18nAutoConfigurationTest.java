@@ -18,16 +18,27 @@ package cn.ypbin.starter.i18n.autoconfigure;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import cn.ypbin.starter.i18n.core.I18nUtilInitializer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.FilteredClassLoader;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.support.StaticMessageSource;
+import org.springframework.web.servlet.LocaleResolver;
 
 /**
- * 国际化自动装配测试。
+ * {@link I18nAutoConfiguration} 装配测试。
+ *
+ * <p>含 issue #195 的验收：{@link LocaleResolver}（spring-webmvc）不在 classpath 时，
+ * 自动配置必须<b>整类跳过</b>而不是抛 {@code NoClassDefFoundError}。</p>
  *
  * @author wenbin
- * @since 2026-08-31
+ * @since 2026-12-10
  */
 class I18nAutoConfigurationTest {
+
+    private final WebApplicationContextRunner runner = new WebApplicationContextRunner()
+        .withConfiguration(AutoConfigurations.of(I18nAutoConfiguration.class));
 
     @Test
     void shouldBuildInitializer() {
@@ -38,8 +49,28 @@ class I18nAutoConfigurationTest {
 
     @Test
     void shouldBuildLocaleResolver() {
-        I18nAutoConfiguration config = new I18nAutoConfiguration();
+        I18nAutoConfiguration.LocaleResolverConfiguration config =
+            new I18nAutoConfiguration.LocaleResolverConfiguration();
         I18nProperties props = new I18nProperties();
         assertThat(config.localeResolver(props)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("LocaleResolver 缺席（纯 WebFlux）时自动配置不崩溃，且 Locale 解析器不装配（#195）")
+    void shouldSkipLocaleResolverWhenWebMvcMissing() {
+        runner.withClassLoader(new FilteredClassLoader(LocaleResolver.class))
+            .run(context -> {
+                assertThat(context).as("缺 spring-webmvc 不得让自动配置失败").hasNotFailed();
+                assertThat(context).doesNotHaveBean(LocaleResolver.class);
+            });
+    }
+
+    @Test
+    @DisplayName("LocaleResolver 存在时正常装配（回归）")
+    void shouldRegisterLocaleResolverWhenWebMvcPresent() {
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(LocaleResolver.class);
+        });
     }
 }
