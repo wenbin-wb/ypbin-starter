@@ -37,7 +37,7 @@ public class AccessLogProperties {
     private List<String> excludePathPatterns = new ArrayList<>();
 
     /** 敏感请求头关键字（头名小写包含即掩码值），默认掩码授权/会话相关头 */
-    private List<String> maskHeaders = new ArrayList<>(List.of("authorization", "cookie", "token"));
+    private List<String> maskHeaders = new ArrayList<>(List.of("authorization", "cookie", "token", "x-gateway-signed"));
 
     public boolean isEnabled() {
         return enabled;

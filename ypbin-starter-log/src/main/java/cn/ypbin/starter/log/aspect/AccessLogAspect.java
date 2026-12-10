@@ -40,7 +40,10 @@ import org.springframework.util.AntPathMatcher;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 全量访问日志切面（分块日志）。
@@ -65,6 +68,14 @@ public class AccessLogAspect {
 
     /** 兼容旧构造：不信任任何转发头，仅记录直连地址。 */
     private static final ClientIpResolver DEFAULT_CLIENT_IP_RESOLVER = new ClientIpResolver(List.of());
+
+    /** 参数/响应体里必须脱敏的键名（小写包含匹配），与请求头脱敏口径分开维护。 */
+    private static final List<String> SENSITIVE_PAYLOAD_KEYS = List.of(
+        "password", "passwd", "pwd", "token", "secret", "credential", "authorization",
+        "apikey", "accesskey", "privatekey", "signature", "signed");
+
+    /** 脱敏后的占位值（与请求头掩码保持一致，便于日志检索同一口径）。 */
+    private static final String MASKED_VALUE = "******";
 
     private final ObjectMapper objectMapper;
     private final AccessLogProperties properties;
@@ -173,7 +184,7 @@ public class AccessLogAspect {
             // 参数名不可得：单参直序列化 / 多参序列化为数组
             Object target = loggable.size() == 1 ? loggable.getFirst() : loggable;
             String json = serialize(target);
-            return json == null ? "{}" : json;
+            return json == null ? "{}" : maskSensitivePayload(json);
         }
         Map<String, Object> params = new LinkedHashMap<>();
         Object[] args = point.getArgs();
@@ -183,7 +194,8 @@ public class AccessLogAspect {
             }
         }
         String json = serialize(params);
-        return json == null ? "{}" : json;
+        // issue #201：Map/嵌套对象里的 password、token 等键必须脱敏，否则日志外泄即凭据泄露
+        return json == null ? "{}" : maskSensitivePayload(json);
     }
 
     /**
@@ -292,6 +304,69 @@ public class AccessLogAspect {
      * @param value 待序列化对象
      * @return JSON 字符串或 null
      */
+    /**
+     * 按键名脱敏 JSON 文本中的敏感值（issue #201）。
+     *
+     * <p>递归处理对象与数组：键名小写包含 {@link #SENSITIVE_PAYLOAD_KEYS} 任一项时值替换为掩码，
+     * 嵌套层级同样生效。解析失败时<strong>不静默输出原文</strong>：改为整体丢弃参数内容并记 WARN，
+     * 避免"脱敏失败但仍打出凭据"。</p>
+     *
+     * @param json 已序列化的 JSON 文本
+     * @return 脱敏后的 JSON 文本；解析失败时为 {@code {}} 占位
+     */
+    private String maskSensitivePayload(String json) {
+        try {
+            JsonNode root = objectMapper.readTree(json);
+            maskNode(root);
+            return objectMapper.writeValueAsString(root);
+        } catch (Exception e) {
+            log.warn("[ypbin-starter] 访问日志参数脱敏失败，已丢弃该段参数内容以防凭据泄露：{}", e.getMessage(), e);
+            return "{}";
+        }
+    }
+
+    /**
+     * 递归脱敏 JSON 节点。
+     *
+     * @param node 节点
+     */
+    private static void maskNode(@Nullable JsonNode node) {
+        if (node == null) {
+            return;
+        }
+        if (node instanceof ObjectNode objectNode) {
+            for (String name : List.copyOf(objectNode.propertyNames())) {
+                if (isSensitiveKey(name)) {
+                    objectNode.put(name, MASKED_VALUE);
+                } else {
+                    maskNode(objectNode.get(name));
+                }
+            }
+            return;
+        }
+        if (node instanceof ArrayNode arrayNode) {
+            for (JsonNode child : arrayNode) {
+                maskNode(child);
+            }
+        }
+    }
+
+    /**
+     * 键名是否属于敏感键。
+     *
+     * @param name 键名
+     * @return 是否敏感
+     */
+    private static boolean isSensitiveKey(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (String sensitive : SENSITIVE_PAYLOAD_KEYS) {
+            if (lower.contains(sensitive)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Nullable
     private String serialize(Object value) {
         try {
