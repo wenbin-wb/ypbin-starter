@@ -103,6 +103,9 @@
 
 - `mybatis-plus` 3.5.18.1 → 3.5.19（上游补齐租户/数据权限拦截器在子查询等场景的过滤，本仓同步调整拦截器适配）
 - `software.amazon.awssdk:bom` 2.59.0 → 2.59.16
+- `spring-boot` 4.1.2 → 4.2.0、`spring-cloud` 2025.1.4 → 2026.0.0、`spring-ai` 2.0.2 → 2.1.0
+  （Spring Framework 7.1 起 SSE 帧为 `data: `（冒号后一个空格），SSE 规范允许、客户端行为不变；
+  本仓 `SseStreamBridge` 的逐字节测试断言已同步适配）
 - `spotless-maven-plugin` 3.11.0 → 3.12.0、`springdoc.version` 3.2.0 → 3.2.1、
   `sms4j` 3.3.5 → 3.3.6、`flatten-maven-plugin` 1.9.0 → 1.10.1、analysis group（Error Prone / NullAway）2 项
 
