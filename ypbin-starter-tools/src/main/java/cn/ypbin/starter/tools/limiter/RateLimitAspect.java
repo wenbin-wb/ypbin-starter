@@ -110,6 +110,7 @@ public class RateLimitAspect implements MethodInterceptor {
      * @deprecated 4.4.2 起改用 {@link #invoke(MethodInvocation)}（Advisor 织入），本方法仅保留签名
      */
     @Deprecated(since = "4.4.2", forRemoval = false)
+    @Nullable
     public Object around(ProceedingJoinPoint point, RateLimit rateLimit) throws Throwable {
         return proceed(point::proceed, ((MethodSignature) point.getSignature()).getMethod(),
             point.getTarget() == null ? null : point.getTarget().getClass(), point.getArgs());
