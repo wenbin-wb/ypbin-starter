@@ -22,6 +22,8 @@ import cn.ypbin.starter.tenant.core.TenantContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.Advisor;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
@@ -76,6 +78,11 @@ class TenantIgnoreAspectTest {
         @Bean
         TenantIgnoreAspect tenantIgnoreAspect() {
             return new TenantIgnoreAspect();
+        }
+
+        @Bean
+        Advisor tenantIgnoreAdvisor(TenantIgnoreAspect aspect) {
+            return new DefaultPointcutAdvisor(new TenantIgnorePointcut(), aspect);
         }
 
         @Bean

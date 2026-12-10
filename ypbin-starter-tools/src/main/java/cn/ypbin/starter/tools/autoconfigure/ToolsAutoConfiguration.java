@@ -16,15 +16,18 @@
 package cn.ypbin.starter.tools.autoconfigure;
 
 import cn.ypbin.starter.tools.idempotent.IdempotentAspect;
+import cn.ypbin.starter.tools.idempotent.IdempotentPointcut;
 import cn.ypbin.starter.tools.idempotent.IdempotentStore;
 import cn.ypbin.starter.tools.idempotent.InMemoryIdempotentStore;
 import cn.ypbin.starter.tools.idempotent.RedisIdempotentStore;
 import cn.ypbin.starter.tools.limiter.InMemoryRateLimiterStore;
 import cn.ypbin.starter.tools.limiter.RateLimitAspect;
+import cn.ypbin.starter.tools.limiter.RateLimitPointcut;
 import cn.ypbin.starter.tools.limiter.RateLimitProperties;
 import cn.ypbin.starter.tools.limiter.RateLimiterStore;
 import cn.ypbin.starter.tools.limiter.RedisRateLimiterStore;
 import cn.ypbin.starter.tools.lock.DistributedLockAspect;
+import cn.ypbin.starter.tools.lock.DistributedLockPointcut;
 import cn.ypbin.starter.tools.lock.InMemoryLockService;
 import cn.ypbin.starter.tools.lock.LockRenewalScheduler;
 import cn.ypbin.starter.tools.lock.LockService;
@@ -33,6 +36,8 @@ import cn.ypbin.starter.tools.lock.ScheduledLockRenewalScheduler;
 import cn.ypbin.starter.tools.support.RequestUtils;
 import jakarta.annotation.PostConstruct;
 import org.aspectj.lang.ProceedingJoinPoint;
+import org.springframework.aop.Advisor;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
@@ -51,6 +56,12 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  *
  * <p>装配限流 / 幂等 / 分布式锁能力及其切面。三类存储均优先用 Redis 分布式实现（存在 Redis 时），
  * 否则退化为本地内存实现；两者均可被业务方自定义 Bean 覆盖。仅在 AOP 存在时生效。</p>
+ *
+ * <p>切面按「自定义切点 + {@link Advisor}」装配（而非 AspectJ {@code @Aspect} 注解表达式）：注解挂在接口方法上、
+ * 调用方持有 JDK 动态代理时，{@code @annotation} 按实现方法匹配会完全不织入。每个能力一个
+ * {@link DefaultPointcutAdvisor}，切点自行解析注解（实现方法 → 目标类 → 接口方法 → 接口类），
+ * 两种代理模式行为一致；切面 Bean 与 Advisor 均保留 {@code @ConditionalOnMissingBean} 与原有开关，
+ * 宿主自定义实现仍可覆盖。</p>
  *
  * <p><strong>为何把 Redis 实现放进嵌套的 {@link RedisStoreConfiguration}（而非本类的 {@code @Bean} 方法）：</strong>
  * 方法级 {@code @ConditionalOnClass} 只能阻止 Bean 注册，阻止不了 Spring 对配置类做方法内省——处理配置类时
@@ -136,6 +147,20 @@ public class ToolsAutoConfiguration {
     }
 
     /**
+     * 限流切面装配：自定义切点同时覆盖实现类方法、目标类、接口方法与接口类上的 {@code @RateLimit}，
+     * CGLIB / JDK 两种代理行为一致。
+     *
+     * @param aspect 限流切面
+     * @return 切面顾问
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "rateLimitAdvisor")
+    @ConditionalOnProperty(prefix = RateLimitProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
+    public Advisor rateLimitAdvisor(RateLimitAspect aspect) {
+        return new DefaultPointcutAdvisor(new RateLimitPointcut(), aspect);
+    }
+
+    /**
      * 内存幂等存储：兜底，仅当容器中不存在任何 {@link IdempotentStore} 时装配。
      */
     @Bean
@@ -149,6 +174,20 @@ public class ToolsAutoConfiguration {
     @ConditionalOnProperty(prefix = IDEMPOTENT_PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
     public IdempotentAspect idempotentAspect(IdempotentStore store) {
         return new IdempotentAspect(store);
+    }
+
+    /**
+     * 幂等切面装配：自定义切点同时覆盖实现类方法、目标类、接口方法与接口类上的 {@code @Idempotent}，
+     * CGLIB / JDK 两种代理行为一致。
+     *
+     * @param aspect 幂等切面
+     * @return 切面顾问
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "idempotentAdvisor")
+    @ConditionalOnProperty(prefix = IDEMPOTENT_PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
+    public Advisor idempotentAdvisor(IdempotentAspect aspect) {
+        return new DefaultPointcutAdvisor(new IdempotentPointcut(), aspect);
     }
 
     /**
@@ -166,6 +205,20 @@ public class ToolsAutoConfiguration {
     public DistributedLockAspect distributedLockAspect(LockService lockService,
                                                        LockRenewalScheduler lockRenewalScheduler) {
         return new DistributedLockAspect(lockService, lockRenewalScheduler);
+    }
+
+    /**
+     * 分布式锁切面装配：自定义切点同时覆盖实现类方法、目标类、接口方法与接口类上的 {@code @DistributedLock}，
+     * CGLIB / JDK 两种代理行为一致。
+     *
+     * @param aspect 分布式锁切面
+     * @return 切面顾问
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "distributedLockAdvisor")
+    @ConditionalOnProperty(prefix = LOCK_PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
+    public Advisor distributedLockAdvisor(DistributedLockAspect aspect) {
+        return new DefaultPointcutAdvisor(new DistributedLockPointcut(), aspect);
     }
 
     /**

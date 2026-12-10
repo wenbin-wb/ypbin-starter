@@ -16,6 +16,7 @@
 package cn.ypbin.starter.tools.lock;
 
 import cn.ypbin.starter.tools.lock.LockRenewalScheduler.Registration;
+import cn.ypbin.starter.tools.support.AopAnnotationResolver;
 import cn.ypbin.starter.tools.support.SpelKeyResolver;
 import java.lang.reflect.Method;
 import java.time.Duration;
@@ -23,13 +24,14 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.aopalliance.intercept.MethodInterceptor;
+import org.aopalliance.intercept.MethodInvocation;
 import org.aspectj.lang.ProceedingJoinPoint;
-import org.aspectj.lang.annotation.Around;
-import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.aop.support.AopUtils;
 
 /**
  * 分布式锁切面。
@@ -37,6 +39,12 @@ import org.slf4j.LoggerFactory;
  * <p>拦截 {@link DistributedLock} 方法：进入前尝试加锁（可配等待/重试），成功则执行并在结束后释放，
  * 失败按策略跳过（返回 null）或抛出 {@link LockAcquireException}。持有者用唯一 UUID，释放时校验，
  * 保证只释放自己持有的锁。</p>
+ *
+ * <p><b>为什么不用 {@code @Around("@annotation(..)")}</b>：AspectJ 的注解切入点按<b>被调用的实现方法</b>
+ * 匹配。注解只挂在接口方法上、调用方持有 JDK 动态代理时，实现方法上没有注解，切面<b>完全不织入</b>
+ * ——不加锁、不释放，且没有任何报错，多副本下的定时任务会并发重复执行。改为自定义切点
+ * （{@link DistributedLockPointcut}）+ {@link MethodInterceptor}，按「实现方法 → 目标类 → 接口方法
+ * → 接口类」逐层解析注解（{@link AopAnnotationResolver}），两种代理模式行为一致。</p>
  *
  * <p><strong>同线程同 key 重入</strong>：每次加锁的 owner 都是新 UUID，因此同一线程嵌套调用同一
  * 锁键时，内层若再次向 {@link LockService} 要锁必然失败（owner 不匹配），会被当作「锁被别的实例
@@ -58,8 +66,7 @@ import org.slf4j.LoggerFactory;
  * @author wenbin
  * @since 2026-07-31
  */
-@Aspect
-public class DistributedLockAspect {
+public class DistributedLockAspect implements MethodInterceptor {
 
     private static final Logger log = LoggerFactory.getLogger(DistributedLockAspect.class);
 
@@ -93,17 +100,55 @@ public class DistributedLockAspect {
         this.renewalScheduler = renewalScheduler;
     }
 
-    @Around("@annotation(distributedLock)")
+    /**
+     * 兼容 AspectJ 调用方式的入口（历史签名）。
+     *
+     * @param point 连接点
+     * @return 方法返回值（抢锁失败且策略为跳过时为 {@code null}）
+     * @throws Throwable 目标方法抛出的异常
+     */
     @Nullable
-    public Object around(ProceedingJoinPoint point, DistributedLock distributedLock) throws Throwable {
-        String key = buildKey(point, distributedLock);
+    public Object around(ProceedingJoinPoint point) throws Throwable {
+        Method method = ((MethodSignature) point.getSignature()).getMethod();
+        Object target = point.getTarget();
+        return proceed(point::proceed, method, targetClassOf(target), point.getArgs());
+    }
+
+    @Override
+    @Nullable
+    public Object invoke(MethodInvocation invocation) throws Throwable {
+        Object target = invocation.getThis();
+        return proceed(invocation::proceed, invocation.getMethod(), targetClassOf(target), invocation.getArguments());
+    }
+
+    /**
+     * 两种入口共用的业务逻辑。
+     *
+     * @param proceeding   目标方法执行入口（AspectJ 或 AOP Alliance）
+     * @param method       调用方看到的方法（JDK 代理下通常是接口方法）
+     * @param targetClass  目标类（可能为 {@code null}）
+     * @param args         方法实参
+     * @return 方法返回值（抢锁失败且策略为跳过时为 {@code null}）
+     * @throws Throwable 目标方法抛出的异常
+     */
+    @Nullable
+    private Object proceed(ProceedingJoinPointLike proceeding, Method method, @Nullable Class<?> targetClass,
+                           Object[] args) throws Throwable {
+        DistributedLock distributedLock =
+            AopAnnotationResolver.resolveAnnotation(method, targetClass, DistributedLock.class);
+        if (distributedLock == null) {
+            log.warn("[ypbin-starter] 切点命中但无法解析 @DistributedLock，已按放行处理（请检查代理类型与注解放置位置）："
+                + "method={}", method.getName());
+            return proceeding.proceed();
+        }
+        String key = buildKey(distributedLock, method, targetClass, args);
 
         // 同线程同 key 的重入：owner 不同，再向锁存储要一次必然失败，直接进入临界区
         ReentrantState reentrant = currentState(key);
         if (reentrant != null) {
             reentrant.depth++;
             try {
-                return point.proceed();
+                return proceeding.proceed();
             } finally {
                 exitGuarded(key, reentrant, distributedLock);
             }
@@ -130,7 +175,7 @@ public class DistributedLockAspect {
         heldLocks().put(key, state);
         try {
             startRenewal(key, state, distributedLock, renewInterval);
-            return point.proceed();
+            return proceeding.proceed();
         } finally {
             exitGuarded(key, state, distributedLock);
         }
@@ -329,17 +374,57 @@ public class DistributedLockAspect {
         }
     }
 
-    private String buildKey(ProceedingJoinPoint point, DistributedLock lock) {
-        Method method = ((MethodSignature) point.getSignature()).getMethod();
+    /**
+     * 构造锁键。
+     *
+     * @param lock        注解
+     * @param method      调用方看到的方法
+     * @param targetClass 目标类
+     * @param args        方法实参
+     * @return 锁键
+     */
+    private String buildKey(DistributedLock lock, Method method, @Nullable Class<?> targetClass, Object[] args) {
         String raw = lock.key();
         String suffix;
         if (raw.isBlank()) {
-            // 用目标类真实名，避免 CGLIB 代理下拿到 xxx$$SpringCGLIB$$ 名称
-            suffix = point.getTarget().getClass().getName() + "#" + method.getName();
+            // 用目标类真实名（不含代理包装），避免 CGLIB 代理下拿到 xxx$$SpringCGLIB$$ 名称
+            suffix = targetClassName(targetClass, method) + "#" + method.getName();
         } else {
-            suffix = SpelKeyResolver.resolve(raw, method, point.getArgs());
+            suffix = SpelKeyResolver.resolve(raw, method, args);
         }
         return "ypbin:lock:" + suffix;
+    }
+
+    /**
+     * 取用于锁键/幂等键的类名。
+     *
+     * @param targetClass 目标类；可能为 {@code null}（仅 AspectJ 兼容入口在无目标对象时出现）
+     * @param method      调用方看到的方法
+     * @return 类名
+     */
+    private static String targetClassName(@Nullable Class<?> targetClass, Method method) {
+        return targetClass == null ? method.getDeclaringClass().getName() : targetClass.getName();
+    }
+
+    /**
+     * 取目标类（剥离 CGLIB/JDK 代理包装）。
+     *
+     * @param target 目标对象；可能为 {@code null}
+     * @return 目标类；目标对象为 {@code null} 时返回 {@code null}
+     */
+    @Nullable
+    private static Class<?> targetClassOf(@Nullable Object target) {
+        return target == null ? null : AopUtils.getTargetClass(target);
+    }
+
+    /**
+     * 可执行的方法体抽象：屏蔽 AspectJ 与 AOP Alliance 两种调用入口的差异。
+     */
+    @FunctionalInterface
+    private interface ProceedingJoinPointLike {
+
+        @Nullable
+        Object proceed() throws Throwable;
     }
 
     /**
