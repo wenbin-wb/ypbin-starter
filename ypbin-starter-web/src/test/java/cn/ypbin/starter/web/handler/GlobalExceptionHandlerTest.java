@@ -25,6 +25,7 @@ import cn.ypbin.starter.web.autoconfigure.WebDefaultsEnvironmentPostProcessor;
 import java.lang.reflect.Method;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.http.MockHttpInputMessage;
@@ -36,6 +37,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.context.support.StandardServletEnvironment;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * 全局异常处理器与 Web 默认环境后置处理测试。
@@ -142,6 +144,37 @@ class GlobalExceptionHandlerTest {
         // 签名刻意不含异常参数：404 场景的异常对象无诊断价值，省掉可避免「未使用参数」
         R<Void> result = handler.handleNotFound(request);
         assertThat(result.getCode()).isEqualTo(GlobalErrorCode.NOT_FOUND.getCode());
+    }
+
+    @Test
+    void responseStatusExceptionShouldKeepItsOwn4xxCode() {
+        // 此前没有对应处理器，会落到 Exception 兜底被打成 500 并记 ERROR；
+        // 客户端可以用一个错误请求反复刷服务端错误日志
+        R<Void> result = handler.handleResponseStatusException(
+            new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid API version: '3.0'"), request);
+
+        assertThat(result.getCode()).isEqualTo(GlobalErrorCode.BAD_REQUEST.getCode());
+        assertThat(result.getMessage()).contains("Invalid API version");
+    }
+
+    @Test
+    void responseStatusExceptionShouldMapUnknown4xxToBadRequest() {
+        R<Void> result = handler.handleResponseStatusException(
+            new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "unprocessable"), request);
+
+        // 未单列的 4xx 一律归请求参数错误，绝不报成系统故障
+        assertThat(result.getCode()).isEqualTo(GlobalErrorCode.BAD_REQUEST.getCode());
+    }
+
+    @Test
+    void responseStatusExceptionShouldMap5xxToInternalErrorWithoutLeakingReason() {
+        R<Void> result = handler.handleResponseStatusException(
+            new ResponseStatusException(HttpStatus.BAD_GATEWAY, "db password is wrong"), request);
+
+        assertThat(result.getCode()).isEqualTo(GlobalErrorCode.INTERNAL_ERROR.getCode());
+        assertThat(result.getMessage())
+            .as("5xx 不得把内部原因透给客户端")
+            .doesNotContain("db password");
     }
 
     @Test
