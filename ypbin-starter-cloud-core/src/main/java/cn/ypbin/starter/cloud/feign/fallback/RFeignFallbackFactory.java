@@ -15,6 +15,7 @@
  */
 package cn.ypbin.starter.cloud.feign.fallback;
 
+import cn.ypbin.starter.cloud.exception.FeignRemoteException;
 import cn.ypbin.starter.core.exception.GlobalErrorCode;
 import cn.ypbin.starter.core.model.R;
 import org.jspecify.annotations.Nullable;
@@ -48,6 +49,15 @@ public abstract class RFeignFallbackFactory<T> implements FallbackFactory<T> {
     protected <D> R<D> fail(Throwable cause, @Nullable String defaultMessage) {
         if (cause instanceof FeignFallbackException fallbackException) {
             return R.fail(fallbackException.getCode(), fallbackException.getMessage());
+        }
+        if (cause instanceof FeignRemoteException remoteException) {
+            // 下游明确返回了业务错误（库存不足、无权限等，由 RResponseErrorDecoder 解析而来）：
+            // 透传其业务码与文案，不能当成「调用失败」——否则下游每个业务拒绝到了上游都变成
+            // 「远程服务暂不可用」，且每个都会以 WARN 打一条完整堆栈，把真实故障淹没。
+            // 这里只记 debug：它是下游的正常业务分支，不是本服务的异常。
+            log.debug("[ypbin-starter] Feign 下游返回业务错误: methodKey={}, status={}, code={}",
+                remoteException.getMethodKey(), remoteException.getStatus(), remoteException.getCode());
+            return R.fail(remoteException.getCode(), remoteException.getMessage());
         }
         // 完整堆栈仅落服务端日志，便于定位；对外只给稳定文案
         log.warn("[ypbin-starter] Feign 调用失败，已返回统一降级响应", cause);

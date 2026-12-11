@@ -17,6 +17,7 @@ package cn.ypbin.starter.cloud.feign;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import cn.ypbin.starter.cloud.exception.FeignRemoteException;
 import cn.ypbin.starter.cloud.feign.fallback.FeignFallbackException;
 import cn.ypbin.starter.cloud.feign.fallback.RFeignFallbackFactory;
 import cn.ypbin.starter.core.exception.GlobalErrorCode;
@@ -62,6 +63,32 @@ class RFeignFallbackFactoryTest {
         assertThat(result.isSuccess()).isFalse();
         assertThat(result.getCode()).isEqualTo(409);
         assertThat(result.getMessage()).isEqualTo("库存不足");
+    }
+
+    @Test
+    void shouldPassThroughDownstreamBusinessError() {
+        // 下游明确返回了业务错误：降级不能把它替换成「远程服务暂不可用」，
+        // 否则「库存不足」「无权限」这类提示到调用方就丢了
+        DemoClient client = new DemoFallbackFactory().create(
+            new FeignRemoteException(409, "库存不足", 500, "StockClient#deduct"));
+
+        R<String> result = client.get();
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getCode()).isEqualTo(409);
+        assertThat(result.getMessage()).isEqualTo("库存不足");
+    }
+
+    @Test
+    void shouldPassThroughDownstreamErrorEvenWhenDefaultMessageProvided() {
+        // 显式兜底文案只用于「调用失败」，不得覆盖下游已给出的业务文案
+        DemoClient client = new DemoFallbackFactory().create(
+            new FeignRemoteException(403, "无权限访问该资源", 403, "StockClient#deduct"));
+
+        R<String> result = client.getWithMessage();
+
+        assertThat(result.getCode()).isEqualTo(403);
+        assertThat(result.getMessage()).isEqualTo("无权限访问该资源");
     }
 
     private interface DemoClient {

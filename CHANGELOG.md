@@ -36,6 +36,11 @@
   路径判为不可信（fail-closed）；认证器返回空 Mono 时按未认证拒绝而不是悬挂。
 - `NacosRouteInitializer`（#186，P1）：删除「非本存储管理」的路由时收到 `NotFoundException`，中止整条
   Flux 链（剩余 id 与刷新事件一起丢失）。改为按「目标状态已达成」处理。
+- `RFeignFallbackFactory`（P1）：降级只识别 `FeignFallbackException`，而默认解码器
+  `RResponseErrorDecoder` 抛的是 `FeignRemoteException`——两个类不同，分支永不命中。结果是下游的
+  「库存不足」「无权限」等业务提示到调用方全部变成 `code=500` +「远程服务暂不可用」，且每个业务拒绝
+  都打一条 WARN 完整堆栈，把真实故障淹没。改为识别 `FeignRemoteException` 并透传其业务码与文案
+  （只记 debug）；「调用失败」路径保持原样。
 - `LoadBalancerAutoConfiguration`（#184，P1）：根 context 也注册 `reactorServiceInstanceLoadBalancer`，
   `PROPERTY_NAME` 取到 `null` ⇒ 所有经负载均衡的调用在取实例时崩溃。抽出
   `LoadBalancerClientScopedConfiguration`（只由 `LoadBalancerClientSpecification` 引用，在客户端子
@@ -75,6 +80,17 @@
   `TTL/3` 周期续期（下限 1s），续期失败或异常立即停止并 WARN。
 - `TrackIngestService`（#200，P2）：`::ffff:a.b.c.d` 未归一，双栈接入的同一客户端被计成两个来源。
   改为按内嵌 IPv4 的 `/24` 口径掩码（大小写、完全展开前缀、`%zone` 均识别）。
+- `RedisCacheService`（P1）：`getOrLoad` 没抢到回源锁时只等 1 秒（50ms × 20），慢回源（慢 SQL、远程
+  调用）会在这 1 秒内等到全部等待方集体超时、各自回源——防击穿退化成「并发回源」，而这恰恰是最需要它的
+  场景。改为按 deadline 等待，上限由新增配置 `ypbin.cache.load-wait-timeout` 控制（默认 5 秒，即回源锁
+  TTL 的一半）；超时兜底回源时记 WARN（同一实例最多每 60 秒一条，持续刷屏说明该调大配置）。
+- `LogEventListener`（P1）：`onLogEvent` 标 `@Async`，但 log 模块不含 `@EnableAsync`——只引 log 模块的
+  宿主会静默变成「在请求线程里同步落库」，日志落库耗时直接计入接口响应时间。改为提交到 log 模块自管的
+  有界执行器（固定大小 + 有界队列 + CallerRuns，队列满时不丢日志；执行器已关闭时退化为同步），
+  并新增 `ypbin.log.async` / `async-pool-size` / `async-queue-capacity`。执行器以
+  `LogExecutorHolder`（不实现 `Executor`）暴露——直接注册 `ExecutorService` 会让 Boot 的
+  `TaskExecutionAutoConfiguration`（`@ConditionalOnMissingBean(Executor.class)`）不再创建
+  `applicationTaskExecutor`，宿主的 `@Async` 会失去默认执行器。
 
 **自动配置与启动**
 
