@@ -23,6 +23,7 @@ import cn.ypbin.starter.core.exception.GlobalErrorCode;
 import cn.ypbin.starter.web.xss.XssHttpServletRequestWrapper;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.util.Collections;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
@@ -107,6 +108,31 @@ class RequestWrapperTest {
 
         assertThatThrownBy(() -> new RepeatableReadRequestWrapper(request, 0L))
             .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void xssWrapperShouldCleanAllValuesOfRepeatedHeaders() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api");
+        request.addHeader("Accept", "<script>alert(1)</script>application/json");
+        request.addHeader("Accept", "text/plain<script>alert(2)</script>");
+
+        XssHttpServletRequestWrapper wrapper = new XssHttpServletRequestWrapper(request);
+
+        // 同一个头两种读法必须一致：getHeader 取第一个值，getHeaders 取全部值，两者都要清洗
+        assertThat(wrapper.getHeader("Accept")).doesNotContain("<script>");
+        assertThat(Collections.list(wrapper.getHeaders("Accept")))
+            .as("getHeaders 不得绕过清洗")
+            .isNotEmpty()
+            .allSatisfy(value -> assertThat(value).doesNotContain("<script>"));
+    }
+
+    @Test
+    void xssWrapperShouldReturnEmptyEnumerationForAbsentHeader() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api");
+
+        XssHttpServletRequestWrapper wrapper = new XssHttpServletRequestWrapper(request);
+
+        assertThat(Collections.list(wrapper.getHeaders("X-Absent"))).isEmpty();
     }
 
     @Test
