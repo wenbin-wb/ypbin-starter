@@ -28,6 +28,7 @@ import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -53,15 +54,16 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @AutoConfiguration(before = DataRedisAutoConfiguration.class)
 @ConditionalOnClass(RedisTemplate.class)
+@EnableConfigurationProperties(CacheProperties.class)
 @ConditionalOnProperty(prefix = CacheAutoConfiguration.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
 public class CacheAutoConfiguration {
 
     /**
      * 配置前缀。
      *
-     * <p>本模块没有绑定配置属性的 {@code @ConfigurationProperties} 类（{@code ypbin.cache.multi-level.*}
-     * 属多级缓存，见 {@code MultiLevelCacheProperties}），故前缀常量就近定义在本自动配置类内，
-     * 供条件注解引用，避免字面量散落。</p>
+     * <p>{@code ypbin.cache.*} 的通用项绑定在 {@link CacheProperties}（如回源等待上限）；
+     * {@code ypbin.cache.multi-level.*} 属多级缓存，见 {@code MultiLevelCacheProperties}。
+     * 前缀常量仍就近定义在本自动配置类内，供条件注解引用，避免字面量散落。</p>
      */
     public static final String PREFIX = "ypbin.cache";
 
@@ -106,14 +108,15 @@ public class CacheAutoConfiguration {
      * Bean 名仍是 {@code cacheService}（宿主按名注入不破），实际实现由多级配置提供。</p>
      *
      * @param redisTemplate String 键 + JSON 值的 Redis 模板
+     * @param properties    缓存通用配置（回源等待上限）
      * @return 单级缓存服务
      */
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = MultiLevelCacheProperties.PREFIX, name = "enabled",
         havingValue = "false", matchIfMissing = true)
-    public CacheService cacheService(RedisTemplate<String, Object> redisTemplate) {
-        return new RedisCacheService(redisTemplate);
+    public CacheService cacheService(RedisTemplate<String, Object> redisTemplate, CacheProperties properties) {
+        return new RedisCacheService(redisTemplate, properties.getLoadWaitTimeout());
     }
 
     /**

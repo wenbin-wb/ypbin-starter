@@ -63,7 +63,7 @@ import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 @AutoConfiguration(after = CacheAutoConfiguration.class)
 @ConditionalOnClass({Caffeine.class, StringRedisTemplate.class})
 @ConditionalOnProperty(prefix = MultiLevelCacheProperties.PREFIX, name = "enabled", havingValue = "true")
-@EnableConfigurationProperties(MultiLevelCacheProperties.class)
+@EnableConfigurationProperties({MultiLevelCacheProperties.class, CacheProperties.class})
 public class MultiLevelCacheAutoConfiguration {
 
     @Bean
@@ -100,8 +100,9 @@ public class MultiLevelCacheAutoConfiguration {
     public MultiLevelCacheService cacheService(RedisTemplate<String, Object> redisTemplate,
             Cache<String, Object> l1Cache,
             ObjectProvider<CacheInvalidationPublisher> publisher,
-            ObjectProvider<CacheMetricsRecorder> metricsRecorder) {
-        CacheService l2 = new RedisCacheService(redisTemplate);
+            ObjectProvider<CacheMetricsRecorder> metricsRecorder,
+            CacheProperties properties) {
+        CacheService l2 = new RedisCacheService(redisTemplate, properties.getLoadWaitTimeout());
         return new MultiLevelCacheService(l2, l1Cache, publisher.getIfAvailable(),
             metricsRecorder.getIfAvailable(() -> CacheMetricsRecorder.NOOP));
     }
