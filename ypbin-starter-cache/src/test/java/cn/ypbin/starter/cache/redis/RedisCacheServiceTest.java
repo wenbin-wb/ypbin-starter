@@ -191,6 +191,64 @@ class RedisCacheServiceTest {
         verify(valueOperations).set(eq("k"), eq("loaded"), any(Duration.class));
     }
 
+    @Test
+    void getOrLoadShouldReturnValueFilledByOtherInstanceWhileWaiting() {
+        // 没抢到回源锁：等待期间先到者回填，等待方应直接拿到值而不是自己再回源
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        ValueOperations<String, Object> valueOperations = valueOperations();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        // 第 1 次（入场读）空、第 2 次（抢锁后的循环读）仍空、第 3 次读到先到者回填的值
+        when(valueOperations.get("k")).thenReturn(null, null, "filled-by-other");
+        when(valueOperations.setIfAbsent(eq("k:ypbin:load-lock"), any(), any(Duration.class)))
+            .thenReturn(false);
+        RedisCacheService cache = new RedisCacheService(redisTemplate);
+
+        String value = cache.getOrLoad("k", String.class, () -> {
+            throw new AssertionError("不该由等待方回源");
+        }, Duration.ofMinutes(5));
+
+        assertThat(value).isEqualTo("filled-by-other");
+    }
+
+    @Test
+    void getOrLoadShouldFallBackToLoaderAfterConfiguredWaitTimeout() {
+        // 回源慢于等待上限：兜底直接回源，避免请求线程被无限占用
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        ValueOperations<String, Object> valueOperations = valueOperations();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("k")).thenReturn(null);
+        when(valueOperations.setIfAbsent(eq("k:ypbin:load-lock"), any(), any(Duration.class)))
+            .thenReturn(false);
+        Duration wait = Duration.ofMillis(120);
+        RedisCacheService cache = new RedisCacheService(redisTemplate, wait);
+
+        long start = System.nanoTime();
+        String value = cache.getOrLoad("k", String.class, () -> "loaded-from-source", Duration.ofMinutes(5));
+        long elapsedMillis = (System.nanoTime() - start) / 1_000_000L;
+
+        assertThat(value).isEqualTo("loaded-from-source");
+        // 至少等满配置时长，且没有退化成「立即回源」
+        assertThat(elapsedMillis).isBetween(100L, 3_000L);
+    }
+
+    @Test
+    void constructorShouldNormalizeNonPositiveWaitTimeout() throws Exception {
+        // 非正等待时长没有意义：归一到默认值，避免变成「不等待直接回源」或死循环。
+        // 这里直接校验构造结果（走 getOrLoad 会真的等满默认 5 秒，拖慢测试套件）。
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        var field = RedisCacheService.class.getDeclaredField("loadWaitTimeout");
+        field.setAccessible(true);
+
+        assertThat(field.get(new RedisCacheService(redisTemplate, Duration.ZERO)))
+            .isEqualTo(RedisCacheService.DEFAULT_LOAD_WAIT_TIMEOUT);
+        assertThat(field.get(new RedisCacheService(redisTemplate, Duration.ofSeconds(-1))))
+            .isEqualTo(RedisCacheService.DEFAULT_LOAD_WAIT_TIMEOUT);
+        assertThat(field.get(new RedisCacheService(redisTemplate, null)))
+            .isEqualTo(RedisCacheService.DEFAULT_LOAD_WAIT_TIMEOUT);
+        assertThat(field.get(new RedisCacheService(redisTemplate, Duration.ofSeconds(2))))
+            .isEqualTo(Duration.ofSeconds(2));
+    }
+
     @SuppressWarnings("unchecked")
     private ValueOperations<String, Object> valueOperations() {
         return mock(ValueOperations.class);

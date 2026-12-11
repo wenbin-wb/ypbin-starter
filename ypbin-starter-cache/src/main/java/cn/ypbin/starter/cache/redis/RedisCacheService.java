@@ -21,6 +21,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -50,9 +51,11 @@ public class RedisCacheService implements CacheService {
     /** 回源锁时长：足够一次回源即可 */
     private static final Duration LOAD_LOCK_TTL = Duration.ofSeconds(10);
 
-    /** 未抢到回源锁时的等待重试参数 */
+    /** 未抢到回源锁时的轮询间隔 */
     private static final long RETRY_INTERVAL_MILLIS = 50L;
-    private static final int MAX_RETRY = 20;
+
+    /** 未配置时的回源等待上限（见 {@code CacheProperties#loadWaitTimeout}） */
+    public static final Duration DEFAULT_LOAD_WAIT_TIMEOUT = Duration.ofSeconds(5);
 
     private static final DefaultRedisScript<Long> COMPARE_AND_DELETE_SCRIPT = new DefaultRedisScript<>(
         "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
@@ -60,8 +63,30 @@ public class RedisCacheService implements CacheService {
 
     private final RedisTemplate<String, Object> redisTemplate;
 
+    /** 回源等待上限：没抢到回源锁的请求等待先到者回填的最长时间 */
+    private final Duration loadWaitTimeout;
+
+    /** 等待超时告警的最小间隔（持续慢回源时不刷屏） */
+    private static final long WAIT_TIMEOUT_WARN_INTERVAL_NANOS = Duration.ofSeconds(60).toNanos();
+
+    private final AtomicLong lastWaitTimeoutWarnNanos = new AtomicLong();
+
     public RedisCacheService(RedisTemplate<String, Object> redisTemplate) {
+        this(redisTemplate, DEFAULT_LOAD_WAIT_TIMEOUT);
+    }
+
+    /**
+     * 以指定回源等待上限构造。
+     *
+     * @param redisTemplate   Redis 模板
+     * @param loadWaitTimeout 未抢到回源锁时的最长等待时间；为 {@code null} 或非正时回退到
+     *                        {@link #DEFAULT_LOAD_WAIT_TIMEOUT}
+     */
+    public RedisCacheService(RedisTemplate<String, Object> redisTemplate, @Nullable Duration loadWaitTimeout) {
         this.redisTemplate = redisTemplate;
+        this.loadWaitTimeout = loadWaitTimeout == null || loadWaitTimeout.isZero() || loadWaitTimeout.isNegative()
+            ? DEFAULT_LOAD_WAIT_TIMEOUT
+            : loadWaitTimeout;
     }
 
     @Override
@@ -180,7 +205,8 @@ public class RedisCacheService implements CacheService {
     @SuppressWarnings("unchecked")
     @Nullable
     private <T> T waitForOtherOrLoad(String key, Class<T> type, Supplier<T> loader) {
-        for (int i = 0; i < MAX_RETRY; i++) {
+        long deadline = System.nanoTime() + loadWaitTimeout.toNanos();
+        while (System.nanoTime() < deadline) {
             try {
                 Thread.sleep(RETRY_INTERVAL_MILLIS);
             } catch (InterruptedException e) {
@@ -192,9 +218,30 @@ public class RedisCacheService implements CacheService {
                 return NULL_SENTINEL.equals(v) ? null : (T) v;
             }
         }
-        // 等待超时：兜底直接回源（不回填，防止把等待压力再转成写压力）
-        log.debug("[ypbin-starter] 等待回源锁超时，兜底直接加载：key={}", key);
+        // 等待超时：兜底直接回源（不回填，防止把等待压力再转成写压力）。
+        // 记 warn 而不是 debug：走到这里说明先到者的回源耗时超过了等待上限，防击穿已退化为并发回源，
+        // 是需要被发现并调大 ypbin.cache.load-wait-timeout 的信号。
+        warnWaitTimeoutThrottled(key);
         return loader.get();
+    }
+
+    /**
+     * 记录等待超时告警，同一实例最多每 60 秒一条，其余降为 debug。
+     *
+     * <p>持续慢回源时每个等待请求都会走到这里，不限流会把日志刷满、反而淹没真正的故障信号；
+     * 但也不能只记 debug——它是「防御已降级」的唯一提示。</p>
+     *
+     * @param key 缓存键
+     */
+    private void warnWaitTimeoutThrottled(String key) {
+        long now = System.nanoTime();
+        long last = lastWaitTimeoutWarnNanos.get();
+        if (now - last >= WAIT_TIMEOUT_WARN_INTERVAL_NANOS && lastWaitTimeoutWarnNanos.compareAndSet(last, now)) {
+            log.warn("[ypbin-starter] 等待回源锁超时（{}），兜底直接加载，防击穿降级为并发回源：key={}。"
+                + "持续出现请调大 ypbin.cache.load-wait-timeout。", loadWaitTimeout, key);
+            return;
+        }
+        log.debug("[ypbin-starter] 等待回源锁超时（{}），兜底直接加载：key={}", loadWaitTimeout, key);
     }
 
     private Duration jitter(Duration ttl) {
