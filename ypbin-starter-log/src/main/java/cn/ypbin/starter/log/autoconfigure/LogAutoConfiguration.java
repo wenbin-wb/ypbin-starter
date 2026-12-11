@@ -172,6 +172,27 @@ public class LogAutoConfiguration {
     @ConditionalOnProperty(prefix = LogProperties.PREFIX, name = "async", havingValue = "true",
         matchIfMissing = true)
     public LogExecutorHolder logExecutorHolder(LogProperties properties) {
+        return new LogExecutorHolder(buildLogExecutor(properties));
+    }
+
+    /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>本方法保留原签名仅为向后兼容：执行器 Bean 改为 {@link LogExecutorHolder} 类型
+     * （避免以 {@code Executor} 类型暴露而顶掉 Boot 的 {@code applicationTaskExecutor}）。
+     * 这里每次调用都会新建一个线程池，<strong>调用方负责关闭</strong>；容器装配走
+     * {@link #logExecutorHolder(LogProperties)}。</p>
+     *
+     * @param properties 日志配置
+     * @return 新建的日志执行器（调用方负责 shutdown）
+     * @deprecated 由 {@link #logExecutorHolder(LogProperties)} 提供 Bean
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
+    public ExecutorService logExecutor(LogProperties properties) {
+        return buildLogExecutor(properties);
+    }
+
+    private static ExecutorService buildLogExecutor(LogProperties properties) {
         int poolSize = Math.max(1, properties.getAsyncPoolSize());
         int queueCapacity = Math.max(1, properties.getAsyncQueueCapacity());
         AtomicInteger sequence = new AtomicInteger();
@@ -186,7 +207,7 @@ public class LogAutoConfiguration {
         executor.allowCoreThreadTimeOut(true);
         log.info("[ypbin-starter] 操作日志异步执行器已启用：poolSize={}, queueCapacity={}。",
             poolSize, queueCapacity);
-        return new LogExecutorHolder(executor);
+        return executor;
     }
 
     /**
@@ -205,6 +226,21 @@ public class LogAutoConfiguration {
     public LogEventListener logEventListener(LogDao logDao, ObjectProvider<LogExecutorHolder> holderProvider) {
         LogExecutorHolder holder = holderProvider.getIfAvailable();
         return new LogEventListener(logDao, holder == null ? null : holder.getExecutor());
+    }
+
+    /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>本方法保留原签名仅为向后兼容：需要注入 log 模块自管执行器后，{@code @Bean} 方法增加了
+     * {@link ObjectProvider} 参数。没有 {@code @Bean}，Spring 不会调用它，返回的监听器是同步落库形态。</p>
+     *
+     * @param logDao 日志持久化入口
+     * @return 同步形态的事件监听器
+     * @deprecated 由 {@link #logEventListener(LogDao, ObjectProvider)} 提供 Bean
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
+    public LogEventListener logEventListener(LogDao logDao) {
+        return new LogEventListener(logDao);
     }
 
     @Bean

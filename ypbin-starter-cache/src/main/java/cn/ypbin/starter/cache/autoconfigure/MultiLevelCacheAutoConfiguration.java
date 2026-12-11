@@ -108,6 +108,29 @@ public class MultiLevelCacheAutoConfiguration {
     }
 
     /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>本方法保留原签名仅为向后兼容：回源等待上限改为可配后，{@code @Bean} 方法需要额外的
+     * {@link CacheProperties} 参数。没有 {@code @Bean}，Spring 不会调用它。</p>
+     *
+     * @param redisTemplate   Redis 模板
+     * @param l1Cache         本地缓存
+     * @param publisher       失效广播发布器（可选）
+     * @param metricsRecorder 指标记录器（可选）
+     * @return 多级缓存服务（L2 使用默认回源等待上限）
+     * @deprecated 由 {@link #cacheService(RedisTemplate, Cache, ObjectProvider, ObjectProvider, CacheProperties)} 提供 Bean
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
+    public MultiLevelCacheService cacheService(RedisTemplate<String, Object> redisTemplate,
+            Cache<String, Object> l1Cache,
+            ObjectProvider<CacheInvalidationPublisher> publisher,
+            ObjectProvider<CacheMetricsRecorder> metricsRecorder) {
+        CacheService l2 = new RedisCacheService(redisTemplate);
+        return new MultiLevelCacheService(l2, l1Cache, publisher.getIfAvailable(),
+            metricsRecorder.getIfAvailable(() -> CacheMetricsRecorder.NOOP));
+    }
+
+    /**
      * 失效广播订阅容器：收到其它实例的失效消息后摘除本地 L1。
      */
     @Bean
