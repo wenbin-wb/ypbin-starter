@@ -87,9 +87,11 @@ class SaTokenExceptionHandlerTest {
         });
 
         ILoggingEvent event = singleWarn(events);
+        // 只记异常类型：Sa-Token 的 message 由框架拼接，部分子类会把请求 token 原文带出来，
+        // 与 handleNotLogin 的脱敏口径保持一致
         assertThat(event.getFormattedMessage())
             .contains(SaTokenException.class.getSimpleName())
-            .contains("无法续期");
+            .doesNotContain("无法续期");
         assertThat(event.getThrowableProxy()).as("能力边界而非故障，按降噪约定不打堆栈").isNull();
     }
 

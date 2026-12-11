@@ -44,7 +44,11 @@ public class RedisCacheService implements CacheService {
     /** 空值哨兵：数据源确无数据时缓存此标记，防穿透 */
     private static final String NULL_SENTINEL = "__YPBIN_NULL__";
 
-    /** 空值缓存时长：远短于正常 TTL，避免长期缓存脏空值 */
+    /**
+     * 空值哨兵的最长存活时间：调用方未指定更短 ttl 时使用，远短于正常 TTL，避免长期缓存脏空值。
+     *
+     * <p>实际写入时长取它与调用方 ttl 的较小值，见 {@link #nullSentinelTtl(Duration)}。</p>
+     */
     private static final Duration NULL_TTL = Duration.ofSeconds(60);
 
     /** 回源锁时长：足够一次回源即可 */
@@ -150,7 +154,7 @@ public class RedisCacheService implements CacheService {
                 T loaded = loader.get();
                 if (loaded == null) {
                     // 防穿透：数据源无数据，缓存空值哨兵短时
-                    redisTemplate.opsForValue().set(key, NULL_SENTINEL, NULL_TTL);
+                    redisTemplate.opsForValue().set(key, NULL_SENTINEL, nullSentinelTtl(ttl));
                 } else {
                     // 防雪崩：TTL 叠加随机扰动（ttl 为 null 表示永久缓存，靠主动失效清理，不过期）
                     if (ttl == null) {
@@ -195,6 +199,25 @@ public class RedisCacheService implements CacheService {
         // 等待超时：兜底直接回源（不回填，防止把等待压力再转成写压力）
         log.debug("[ypbin-starter] 等待回源锁超时，兜底直接加载：key={}", key);
         return loader.get();
+    }
+
+    /**
+     * 空值哨兵的存活时间：取调用方 ttl 与 {@link #NULL_TTL} 的较小值。
+     *
+     * <p>固定 60 秒会让短 ttl 的键在首次查询为空后，接下来 60 秒都读不到新写入的数据
+     * （{@code get} / {@code getOrLoad} / {@code exists} 都会命中哨兵）——例如「创建后立即可读」
+     * 的资源、1~5 秒的防抖窗口。调用方给了更短的 ttl 就按更短的来，未给（永久缓存）时仍用
+     * 60 秒上限防穿透。</p>
+     *
+     * @param ttl 调用方指定的缓存时长，可为 {@code null}（永久缓存）
+     * @return 哨兵实际存活时长
+     */
+    private static Duration nullSentinelTtl(@Nullable Duration ttl) {
+        // 非正时长不具「短 ttl」语义：0 若原样写进 Redis 表示永不过期，会让空值哨兵永久挡住新数据
+        // （修复前固定 60 秒不会有这个问题）；负数不是合法 TTL。两者都归一到默认上限。
+        return ttl != null && !ttl.isZero() && !ttl.isNegative() && ttl.compareTo(NULL_TTL) < 0
+            ? ttl
+            : NULL_TTL;
     }
 
     private Duration jitter(Duration ttl) {
