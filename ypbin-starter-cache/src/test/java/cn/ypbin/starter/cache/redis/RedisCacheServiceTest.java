@@ -191,6 +191,56 @@ class RedisCacheServiceTest {
         verify(valueOperations).set(eq("k"), eq("loaded"), any(Duration.class));
     }
 
+    @Test
+    void getOrLoadShouldShrinkNullSentinelTtlToCallerTtlWhenShorter() {
+        // 调用方给了更短的 ttl（如「创建后立即可读」的 2 秒窗口）：哨兵不能固定占满 60 秒，
+        // 否则首次查空后接下来 60 秒都读不到新写入的数据
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        ValueOperations<String, Object> valueOperations = valueOperations();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("k")).thenReturn(null);
+        when(valueOperations.setIfAbsent(eq("k:ypbin:load-lock"), any(), any(Duration.class)))
+            .thenReturn(true);
+        RedisCacheService cache = new RedisCacheService(redisTemplate);
+        Duration ttl = Duration.ofSeconds(2);
+
+        assertThat(cache.getOrLoad("k", String.class, () -> null, ttl)).isNull();
+
+        verify(valueOperations).set("k", "__YPBIN_NULL__", ttl);
+    }
+
+    @Test
+    void getOrLoadShouldCapNullSentinelTtlWhenCallerTtlIsLonger() {
+        // 调用方 ttl 更长时仍用 60 秒上限，避免长期缓存脏空值
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        ValueOperations<String, Object> valueOperations = valueOperations();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("k")).thenReturn(null);
+        when(valueOperations.setIfAbsent(eq("k:ypbin:load-lock"), any(), any(Duration.class)))
+            .thenReturn(true);
+        RedisCacheService cache = new RedisCacheService(redisTemplate);
+
+        assertThat(cache.getOrLoad("k", String.class, () -> null, Duration.ofMinutes(30))).isNull();
+
+        verify(valueOperations).set("k", "__YPBIN_NULL__", Duration.ofSeconds(60));
+    }
+
+    @Test
+    void getOrLoadShouldNormalizeNonPositiveTtlForNullSentinel() {
+        // ttl=0 原样写进 Redis 表示永不过期，会让空值哨兵永久挡住新数据：归一到 60 秒上限
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        ValueOperations<String, Object> valueOperations = valueOperations();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("k")).thenReturn(null);
+        when(valueOperations.setIfAbsent(eq("k:ypbin:load-lock"), any(), any(Duration.class)))
+            .thenReturn(true);
+        RedisCacheService cache = new RedisCacheService(redisTemplate);
+
+        assertThat(cache.getOrLoad("k", String.class, () -> null, Duration.ZERO)).isNull();
+
+        verify(valueOperations).set("k", "__YPBIN_NULL__", Duration.ofSeconds(60));
+    }
+
     @SuppressWarnings("unchecked")
     private ValueOperations<String, Object> valueOperations() {
         return mock(ValueOperations.class);
