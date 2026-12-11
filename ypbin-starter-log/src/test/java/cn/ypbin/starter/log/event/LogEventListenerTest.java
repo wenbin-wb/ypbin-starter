@@ -17,8 +17,10 @@ package cn.ypbin.starter.log.event;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -26,6 +28,10 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import cn.ypbin.starter.log.dao.LogDao;
 import cn.ypbin.starter.log.model.LogRecord;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -77,5 +83,36 @@ class LogEventListenerTest {
             assertThat(event.getThrowableProxy().getClassName()).isEqualTo(IllegalStateException.class.getName());
             assertThat(event.getThrowableProxy().getStackTraceElementProxyArray()).isNotEmpty();
         });
+    }
+    @Test
+    void eventShouldBePersistedAsynchronouslyWhenExecutorProvided() throws Exception {
+        // 有执行器时：落库不在调用线程执行，请求线程不被日志 IO 拖住
+        LogDao logDao = mock(LogDao.class);
+        CountDownLatch persisted = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            persisted.countDown();
+            return null;
+        }).when(logDao).add(any());
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            new LogEventListener(logDao, executor).onLogEvent(new LogEvent(new LogRecord()));
+
+            assertThat(persisted.await(3, TimeUnit.SECONDS)).as("异步落库应在独立线程完成").isTrue();
+            verify(logDao).add(any());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void rejectedExecutionShouldFallBackToSynchronousPersist() {
+        // 执行器已关闭（停机中）：退化为同步落库，不能丢这条审计记录
+        LogDao logDao = mock(LogDao.class);
+        ExecutorService closed = Executors.newSingleThreadExecutor();
+        closed.shutdown();
+
+        new LogEventListener(logDao, closed).onLogEvent(new LogEvent(new LogRecord()));
+
+        verify(logDao).add(any());
     }
 }
