@@ -16,16 +16,24 @@
 package cn.ypbin.starter.log.event;
 
 import cn.ypbin.starter.log.dao.LogDao;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
-import org.springframework.scheduling.annotation.Async;
 
 /**
  * 操作日志事件监听器。
  *
- * <p>异步消费 {@link LogEvent} 并交由 {@link LogDao} 持久化。{@code @Async} 确保写日志
- * 在独立线程执行，不占用业务请求线程，即使持久化耗时或抛错也不影响主干业务。</p>
+ * <p>消费 {@link LogEvent} 并交由 {@link LogDao} 持久化。持久化默认提交到 log 模块自管的
+ * 有界执行器（由 {@code logExecutorHolder} 持有），不占用业务请求线程，即使持久化耗时或抛错也不影响
+ * 主干业务。</p>
+ *
+ * <p><strong>为什么不用 {@code @Async}</strong>：{@code @Async} 只有在宿主开启
+ * {@code @EnableAsync} 时才生效，而 log 模块自己不提供该开关——只引 log 模块的宿主会静默变成
+ * 「在请求线程里同步落库」，日志落库耗时直接计入接口响应时间。改为显式提交到本模块的执行器后，
+ * 异步语义不再取决于宿主的其它配置；宿主可用 {@code ypbin.log.async=false} 显式改回同步。</p>
  *
  * @author wenbin
  * @since 2026-07-30
@@ -36,13 +44,51 @@ public class LogEventListener {
 
     private final LogDao logDao;
 
+    /** 异步执行器；为 {@code null} 时同步落库（{@code ypbin.log.async=false} 或宿主未提供执行器） */
+    private final @Nullable Executor executor;
+
+    /**
+     * 以同步方式持久化（供 {@code ypbin.log.async=false} 使用）。
+     *
+     * @param logDao 日志持久化入口
+     */
     public LogEventListener(LogDao logDao) {
-        this.logDao = logDao;
+        this(logDao, null);
     }
 
-    @Async
+    /**
+     * 以指定执行器异步持久化。
+     *
+     * @param logDao   日志持久化入口
+     * @param executor 异步执行器；为 {@code null} 时退化为同步
+     */
+    public LogEventListener(LogDao logDao, @Nullable Executor executor) {
+        this.logDao = logDao;
+        this.executor = executor;
+    }
+
+    /**
+     * 消费操作日志事件：有执行器则异步提交，否则在当前线程持久化。
+     *
+     * @param event 操作日志事件
+     */
     @EventListener
     public void onLogEvent(LogEvent event) {
+        if (executor == null) {
+            persist(event);
+            return;
+        }
+        try {
+            executor.execute(() -> persist(event));
+        } catch (RejectedExecutionException e) {
+            // 执行器已关闭（应用停机中）：退化为同步落库，宁可慢一会也不丢这条审计记录
+            log.warn("[ypbin-starter] 操作日志执行器已关闭，退化为同步落库: logDao={}, reason={}",
+                logDao.getClass().getName(), e.getMessage(), e);
+            persist(event);
+        }
+    }
+
+    private void persist(LogEvent event) {
         try {
             logDao.add(event.getLogRecord());
         } catch (Exception e) {
