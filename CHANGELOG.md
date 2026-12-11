@@ -67,6 +67,10 @@
 - `AccessLogAspect`（#201，P2 安全）：Map/POJO 参数原样进日志、`X-Gateway-Signed` 内部令牌被完整记录。
   改为按键名递归脱敏（脱敏失败则丢弃该段参数而非输出原文），`mask-headers` 默认清单追加
   `x-gateway-signed`。
+- `SaTokenExceptionHandler`（P1 安全）：`SaTokenException` / `NotSafeException` 两个兜底分支把
+  `e.getMessage()` 原样写日志，而 Sa-Token 会在消息里拼接请求 token（如「Token-Session 获取失败，
+  token 无效: <token>」）——任何走到这些分支的请求都会把令牌留在日志里。改为只记异常类型，
+  与同文件已脱敏的 `NotLoginException` 分支同口径。
 
 **定时任务、埋点与缓存**
 
@@ -75,6 +79,23 @@
   `TTL/3` 周期续期（下限 1s），续期失败或异常立即停止并 WARN。
 - `TrackIngestService`（#200，P2）：`::ffff:a.b.c.d` 未归一，双栈接入的同一客户端被计成两个来源。
   改为按内嵌 IPv4 的 `/24` 口径掩码（大小写、完全展开前缀、`%zone` 均识别）。
+- `RedisCacheService`（P2）：空值哨兵固定 60 秒，无视调用方传入的 ttl——短 ttl 的键（如「创建后
+  立即可读」的 2 秒窗口、防抖窗口）在首次查询为空后，接下来 60 秒都读不到新写入的数据
+  （`get` / `getOrLoad` / `exists` 都会命中哨兵）。改为取 `min(60s, 调用方 ttl)`；ttl 为
+  `null`（永久缓存）或非正（`0` 写进 Redis 表示永不过期、负数不是合法 TTL）时仍用 60 秒上限防穿透。
+
+**Web 与国际化**
+
+- `GlobalExceptionHandler`（P1）：`ResponseStatusException` 族异常没有对应处理器，会落到
+  `Exception` 兜底被打成 `code=500` 并记 ERROR——4xx 客户端错误被报成系统故障，既不符合
+  `CONTRACT.md` 的码表，也让客户端可以用一个错误请求反复刷服务端错误日志（开启 API 版本管理后，
+  任何带错版本头的请求都会触发）。新增 `ResponseStatusException` / `ErrorResponseException`
+  处理器：4xx 映射为对应业务码（400/401/403/404/405/409/413/415/429，未单列的 4xx 归 400）并记
+  warn，5xx 仍记 error 且对外只给通用文案、不泄漏内部原因。
+- `XssHttpServletRequestWrapper`（P1 安全）：只重写了 `getHeader(String)`，用
+  `getHeaders(name)` 读取的全部同名头值**未经清洗**——同一个头两种读法结果不同，防护是否生效
+  取决于调用方用了哪个 API。补上 `getHeaders` 的逐值清洗，并保证头不存在时返回空枚举而非
+  `null`。
 
 **自动配置与启动**
 
