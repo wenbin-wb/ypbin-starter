@@ -120,6 +120,21 @@ public class CacheAutoConfiguration {
     }
 
     /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>本方法保留原签名仅为向后兼容：回源等待上限改为可配后，{@code @Bean} 方法需要额外的
+     * {@link CacheProperties} 参数。没有 {@code @Bean}，Spring 不会调用它。</p>
+     *
+     * @param redisTemplate String 键 + JSON 值的 Redis 模板
+     * @return 单级缓存服务（使用默认回源等待上限）
+     * @deprecated 由 {@link #cacheService(RedisTemplate, CacheProperties)} 提供 Bean
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
+    public CacheService cacheService(RedisTemplate<String, Object> redisTemplate) {
+        return new RedisCacheService(redisTemplate);
+    }
+
+    /**
      * {@link CacheEvict} 声明式缓存失效切面（有 aspectj 时生效，可被宿主覆盖）。
      */
     @Bean
