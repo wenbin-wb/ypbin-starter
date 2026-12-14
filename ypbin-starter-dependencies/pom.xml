@@ -38,7 +38,7 @@
           构建的，故「与 fesod 期望版本一致」的旧结论已不成立，兼容性只由 excel 模块的写入/读回往返用例
           （ExcelUtilsTest）覆盖基础 xlsx 路径。fesod 升级或出现 xlsx 相关运行期异常时，先复核本项。
         -->
-        <poi.version>6.0.0</poi.version>
+        <poi.version>6.0.1</poi.version>
         <!-- jsoup：ai 模块 html 正文抽取（DocumentLoader）使用 -->
         <jsoup.version>1.24.1</jsoup.version>
         <tianai-captcha.version>1.5.6</tianai-captcha.version>
