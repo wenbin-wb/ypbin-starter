@@ -18,13 +18,17 @@ package cn.ypbin.starter.i18n.autoconfigure;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import cn.ypbin.starter.i18n.core.I18nUtilInitializer;
+import cn.ypbin.starter.i18n.core.ParamHeaderLocaleResolver;
+import java.util.Locale;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.support.StaticMessageSource;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.servlet.LocaleResolver;
+import org.springframework.web.servlet.i18n.AcceptHeaderLocaleResolver;
 
 /**
  * {@link I18nAutoConfiguration} 装配测试。
@@ -83,5 +87,42 @@ class I18nAutoConfigurationTest {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(LocaleResolver.class);
         });
+    }
+
+    @Test
+    @DisplayName("宿主注册了同名 localeResolver 时让位（DispatcherServlet 按名字取用）")
+    void shouldBackOffWhenHostProvidesSameNamedResolver() {
+        LocaleResolver hostResolver = new AcceptHeaderLocaleResolver();
+        runner.withBean("localeResolver", LocaleResolver.class, () -> hostResolver)
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context.getBean("localeResolver")).isNotInstanceOf(ParamHeaderLocaleResolver.class);
+            });
+    }
+
+    @Test
+    @DisplayName("宿主只注册了其它名字的 LocaleResolver 时仍装配自己的解析器（不再按类型误让位）")
+    void shouldStillRegisterWhenHostUsesDifferentBeanName() {
+        // 这是 ?lang= 失效的成因：Boot 的 AcceptHeaderLocaleResolver 同样名为 localeResolver，
+        // 旧实现按类型让位后 starter 整类退让；新实现按名字让位，名字不冲突就必须装配
+        LocaleResolver hostResolver = new AcceptHeaderLocaleResolver();
+        runner.withBean("hostResolver", LocaleResolver.class, () -> hostResolver)
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).hasBean("localeResolver");
+                assertThat(context.getBean("localeResolver")).isInstanceOf(ParamHeaderLocaleResolver.class);
+            });
+    }
+
+    @Test
+    @DisplayName("解析器读取 ?lang= 参数（端到端语义：参数名可配）")
+    void shouldResolveLocaleFromConfiguredParam() {
+        runner.withPropertyValues("ypbin.i18n.param-name=lang", "ypbin.i18n.header-name=Accept-Language")
+            .run(context -> {
+                LocaleResolver resolver = context.getBean("localeResolver", LocaleResolver.class);
+                MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api");
+                request.setParameter("lang", "en_US");
+                assertThat(resolver.resolveLocale(request)).isEqualTo(Locale.US);
+            });
     }
 }

@@ -98,6 +98,53 @@ class StrictTenantLineInnerInterceptorTest {
             .hasMessageContaining("禁止通过 UPDATE 修改租户列");
     }
 
+    // ---------- ON DUPLICATE KEY UPDATE / INSERT ... SET：与 UPDATE 等价的租户列改写路径 ----------
+
+    @Test
+    void insertOnDuplicateKeyUpdateShouldRejectTenantColumnAssignment() throws Exception {
+        // 冲突时把已存在的行迁到租户 2：VALUES 里的租户值等于上下文（能过 VALUES 校验），
+        // 真正的改写发生在 ON DUPLICATE KEY UPDATE 子句，必须在这里 fail-closed
+        Insert insert = (Insert) CCJSqlParserUtil.parse(
+            "INSERT INTO sys_order (id, tenant_id, amount) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE tenant_id = 2");
+
+        assertThatThrownBy(() -> interceptor.rewriteInsert(insert, new TenantEntity(1L)))
+            .isInstanceOf(BusinessException.class)
+            .hasMessageContaining("禁止通过 INSERT ... ON DUPLICATE KEY UPDATE 修改租户列");
+    }
+
+    @Test
+    void insertOnDuplicateKeyUpdateWithOtherColumnsShouldBeRewritten() throws Exception {
+        // 子句不涉及租户列时保持既有行为：认作合法语句，正常走后续 VALUES 校验
+        Insert insert = (Insert) CCJSqlParserUtil.parse(
+            "INSERT INTO sys_order (id, tenant_id, amount) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE amount = 99");
+
+        interceptor.rewriteInsert(insert, new TenantEntity(1L));
+
+        assertThat(insert.toString()).containsIgnoringCase("ON DUPLICATE KEY UPDATE amount = 99");
+    }
+
+    @Test
+    void insertSetSyntaxShouldRejectTenantColumnAssignment() throws Exception {
+        // INSERT ... SET 是 MySQL 的另一写法，租户列赋值同样不允许
+        Insert insert = (Insert) CCJSqlParserUtil.parse(
+            "INSERT INTO sys_order SET id = 1, tenant_id = 2, amount = 10");
+
+        assertThatThrownBy(() -> interceptor.rewriteInsert(insert, null))
+            .isInstanceOf(BusinessException.class)
+            .hasMessageContaining("禁止通过 INSERT ... SET 修改租户列");
+    }
+
+    @Test
+    void ignoredTableShouldStillAllowTenantColumnInUpsert() throws Exception {
+        // @TenantIgnore / ignoreTable 是合法的跨租户通道，upsert 校验不得把这条路一起堵死
+        Insert insert = (Insert) CCJSqlParserUtil.parse(
+            "INSERT INTO sys_order (id, tenant_id, amount) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE tenant_id = 2");
+
+        new ExposedInterceptor(new StubTenantLineHandler(true)).rewriteInsert(insert, new TenantEntity(1L));
+
+        assertThat(insert.toString()).containsIgnoringCase("ON DUPLICATE KEY UPDATE tenant_id = 2");
+    }
+
     // ---------- INSERT：显式租户列与上下文的一致性 ----------
 
     @Test

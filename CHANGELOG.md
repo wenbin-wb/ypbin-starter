@@ -28,6 +28,12 @@
 - `RefTextResolver`（#183，P1）：泛型响应体 `R<T>` 的 `@RefText` 永不预加载——`genericContainsRefText`
   未处理 `TypeVariable`，`collect` 按字段声明类型（擦除为 `Object`）判叶子。改为取类型变量上界并对
   无上界情形回退「可能含」，叶子判定改用运行时类型。
+- `StrictTenantLineInnerInterceptor`（P1 安全）：租户列可经 `INSERT ... ON DUPLICATE KEY UPDATE` 改写。
+  「禁止通过 UPDATE 修改租户列」只在 `processUpdate` 校验，而 upsert 与 `INSERT ... SET` 语法上属于 INSERT、
+  走的是 `processInsert`——`VALUES` 里的租户值等于上下文可通过校验，冲突时
+  `ON DUPLICATE KEY UPDATE tenant_id = ?` 却把已有行整体迁到另一租户（实测：租户 1 的行执行后
+  `tenant_id` 变为 2）。两条赋值子句现与 UPDATE 同口径 fail-closed；`ignoreTable`（`@TenantIgnore` /
+  `TenantContext.executeIgnore`）仍放行。
 
 **网关与负载均衡**
 
@@ -68,6 +74,24 @@
   改为按键名递归脱敏（脱敏失败则丢弃该段参数而非输出原文），`mask-headers` 默认清单追加
   `x-gateway-signed`。
 
+**Web 与国际化**
+
+- `RepeatableReadRequestWrapper`（P1）：开启 `ypbin.web.repeatable-read.enabled=true` 后，
+  `application/x-www-form-urlencoded` 请求的 `getParameter*` 全部读不到值（表单参数与同一请求的
+  query string 参数一起丢失），且无任何报错。成因是 Servlet 允许容器在 `getInputStream()` 被读过后
+  放弃解析参数（Tomcat 检测到 `usingInputStream` 直接返回），而本包装器构造期必须读完 body。现由包装器
+  从已缓存 body 与 `getQueryString()` 自行解析并以内存视图接管 `getParameter/getParameterValues/
+  getParameterMap/getParameterNames`：表单请求一律取「query + body」自解析结果（同名参数 query 在前、
+  body 在后），非表单请求沿用容器解析出的 query；仅当表单请求读到空 body 而容器已有参数（上游在包装前
+  就解析过、body 已被消费）时退回容器结果。**不使用「容器参数表是否为空/是否等于 query」这类启发式**：
+  Tomcat 会先解析 query、再因已读流跳过 body，只要两边解码有细微差异，启发式就会误判成「容器已解析」
+  而把 body 整批丢掉。非法转义保留原文并 WARN。
+- `I18nAutoConfiguration`（P1）：`?lang=` 参数在标准 Spring Boot 应用里完全失效——starter 的
+  `localeResolver` 按**类型**让位，Boot 自带的同名（`localeResolver`）`AcceptHeaderLocaleResolver`
+  按**名字**让位，两边互相谦让的结果是 starter 退让；而 `DispatcherServlet` 本来就是按名字取解析器的。
+  改为按名字 `localeResolver` 让位，并声明 `@AutoConfiguration(beforeName = WebMvcAutoConfiguration)`
+  保证先注册（用 `beforeName` 而非 `before`，避免给 spring-webmvc 可选依赖引入编译期类引用）。
+
 **定时任务、埋点与缓存**
 
 - `JobManager`（#203，P2）：锁键已带时间片，真实窗口是**同一时间片内执行超过锁 TTL**——锁过期后另一节点
@@ -98,6 +122,14 @@
 - `ypbin.log.mask-headers` 默认值追加 `x-gateway-signed`（#201）。
 - `LocalStorageStrategy` 新增 `allowed-extensions` / `blocked-extensions` 配置；后者为**追加**语义，
   不能通过配置减掉内置拒绝项（要放行内置项请改用白名单模式）（#190）。
+- **i18n 的 Locale 解析器现在真正生效**：此前 Boot 的 `AcceptHeaderLocaleResolver` 占着
+  `localeResolver` 这个名字，`?lang=` 与 `ypbin.i18n.param-name` 配置都不起作用；修复后 starter 的
+  `ParamHeaderLocaleResolver` 生效。宿主若依赖「仅按 `Accept-Language` 判语言」的旧行为，需显式配置
+  `ypbin.i18n.header-name`（默认已读同名请求头）或自定义名为 `localeResolver` 的 Bean 覆盖。
+- `RepeatableReadRequestWrapper#getParameterMap()` 返回不可变视图（此前是容器返回的可变 Map），
+  且 `getParameterValues` 返回副本；下游若曾就地修改该 Map，需改为自行复制。
+- 开启可重复读后，表单请求的 `getParameter*` 语义与未开启时一致（此前会丢参数）——依赖「读不到表单
+  参数」这一缺陷行为的调用方需重新验证。
 
 ### 依赖
 

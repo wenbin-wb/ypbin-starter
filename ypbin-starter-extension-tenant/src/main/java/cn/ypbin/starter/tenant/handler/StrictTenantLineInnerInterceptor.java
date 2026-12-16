@@ -43,6 +43,12 @@ import org.jspecify.annotations.Nullable;
  * 本类在父类改写前检查 SET 子句，命中租户列即抛 {@link BusinessException}（fail-closed）。
  * 合法的跨租户迁移必须显式使用 {@code @TenantIgnore} / {@code TenantContext.executeIgnore}。</p>
  *
+ * <p><b>INSERT 侧的同义路径（本次修复起）：</b>MySQL 的 {@code INSERT ... ON DUPLICATE KEY UPDATE}
+ * 与 {@code INSERT ... SET} 都带赋值子句，冲突时同样能把已有行改到另一租户——它们在语法上属于
+ * INSERT，走的是 {@link #processInsert} 而非 {@link #processUpdate}，因此不受上面的 SET 校验约束，
+ * 构成一条与 {@code UPDATE SET tenant_id} 等价的绕过路径。本类对这两种子句的租户列一律拒绝
+ * （{@link #rejectTenantColumnAssignment(List, String, String)}），{@code ignoreTable} 命中时照旧放行。</p>
+ *
  * <p><b>INSERT 侧（4.4.1 起）：</b>{@link DefaultTenantLineHandler#ignoreInsert(List, String)} 恒返回
  * {@code false}，插件总会再追加一次租户列——因此<strong>显式携带租户列的 INSERT 若与上下文不一致，
  * 数据库会因「同名列重复」直接拒绝</strong>。这条 fail-closed 能挡住「请求体绑定 {@code tenantId}
@@ -134,6 +140,12 @@ public class StrictTenantLineInnerInterceptor extends TenantLineInnerInterceptor
             return;
         }
         String tenantColumn = handler.getTenantIdColumn();
+        // ON DUPLICATE KEY UPDATE / INSERT ... SET 的赋值子句与 UPDATE 的 SET 同义，都能改写已有行的租户列：
+        // 冲突时 ON DUPLICATE KEY UPDATE tenant_id = ? 会把该行整体迁到另一租户，而本类此前只在
+        // processUpdate 校验 SET，INSERT 语句走的是 processInsert，等于留下一条与 UPDATE 等价的绕过路径。
+        // 两者一律 fail-closed，跨租户迁移仍走 @TenantIgnore / TenantContext.executeIgnore。
+        rejectTenantColumnAssignment(insert.getDuplicateUpdateSets(), tenantColumn, "INSERT ... ON DUPLICATE KEY UPDATE");
+        rejectTenantColumnAssignment(insert.getSetUpdateSets(), tenantColumn, "INSERT ... SET");
         int tenantIndex = indexOfColumn(insert.getColumns(), tenantColumn);
         if (tenantIndex < 0) {
             // 未显式携带租户列：交给父类追加，保持原有行为
@@ -156,21 +168,43 @@ public class StrictTenantLineInnerInterceptor extends TenantLineInnerInterceptor
     protected void processUpdate(Update update, int index, String sql, Object obj) {
         TenantLineHandler handler = getTenantLineHandler();
         if (!handler.ignoreTable(update.getTable().getName())) {
-            String tenantIdColumn = handler.getTenantIdColumn();
-            for (UpdateSet updateSet : update.getUpdateSets()) {
-                if (updateSet.getColumns() == null) {
-                    continue;
-                }
-                for (Column column : updateSet.getColumns()) {
-                    if (tenantIdColumn.equalsIgnoreCase(column.getColumnName())) {
-                        throw new BusinessException("禁止通过 UPDATE 修改租户列 " + tenantIdColumn
-                            + "；跨租户迁移请显式使用 @TenantIgnore 或 TenantContext.executeIgnore");
-                    }
-                }
-            }
+            rejectTenantColumnAssignment(update.getUpdateSets(), handler.getTenantIdColumn(), "UPDATE");
         }
         // WHERE 子查询由父类 3.5.19 起的 processSelectExpression 处理，此处不再重复追加（否则条件重复）
         super.processUpdate(update, index, sql, obj);
+    }
+
+    /**
+     * 拒绝任何直接给租户列赋值的 SET 子句（fail-closed）。
+     *
+     * <p>覆盖三种语法形态，语义完全一致：{@code UPDATE ... SET tenant_id = ?}、MySQL 的
+     * {@code INSERT ... ON DUPLICATE KEY UPDATE tenant_id = ?}、{@code INSERT ... SET tenant_id = ?}。
+     * 后两者此前只走 {@link #processInsert}，不受「禁止 UPDATE 修改租户列」约束，冲突时会静默改写
+     * 已有行的租户归属，是 UPDATE 那条规则的等价绕过。</p>
+     *
+     * <p>不做「值等于当前租户就放行」的判定：与 {@code UPDATE} 侧口径保持一致（那里同样拒绝
+     * {@code SET tenant_id = 当前租户}），避免两处安全默认值分叉。</p>
+     *
+     * @param updateSets   语句的赋值子句，可为 {@code null}（语法没有该子句）
+     * @param tenantColumn 租户列名
+     * @param syntax       出现该子句的语法名称，仅用于错误提示
+     */
+    private static void rejectTenantColumnAssignment(@Nullable List<UpdateSet> updateSets, String tenantColumn,
+            String syntax) {
+        if (updateSets == null) {
+            return;
+        }
+        for (UpdateSet updateSet : updateSets) {
+            if (updateSet.getColumns() == null) {
+                continue;
+            }
+            for (Column column : updateSet.getColumns()) {
+                if (tenantColumn.equalsIgnoreCase(column.getColumnName())) {
+                    throw new BusinessException("禁止通过 " + syntax + " 修改租户列 " + tenantColumn
+                        + "；跨租户迁移请显式使用 @TenantIgnore 或 TenantContext.executeIgnore");
+                }
+            }
+        }
     }
 
     /**
