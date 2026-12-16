@@ -27,9 +27,12 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSourceResolvable;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.ErrorResponseException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -40,6 +43,7 @@ import org.springframework.web.context.request.async.AsyncRequestTimeoutExceptio
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -225,6 +229,89 @@ public class GlobalExceptionHandler {
     public void handleAsyncRequestTimeout(AsyncRequestTimeoutException e, HttpServletRequest request) {
         log.warn("[SSE 超时回收] {} -> {}", LogSanitizer.sanitize(request.getRequestURI()),
                 LogSanitizer.sanitize(e.getMessage()));
+    }
+
+    /**
+     * 语义化状态异常：{@link ResponseStatusException} 及其子类（如 Spring 的
+     * {@code InvalidApiVersionException}）。
+     *
+     * <p>此类异常自带 HTTP 状态语义。此前没有对应处理器，会落到 {@link #handleException} 的
+     * {@code Exception} 兜底被打成 {@code code=500} 并记 ERROR——既与 {@code CONTRACT.md} 的码表
+     * 不符（4xx 应返回对应业务码），也让客户端可以用一个错误请求反复刷服务端错误日志。</p>
+     */
+    @ExceptionHandler(ResponseStatusException.class)
+    public R<Void> handleResponseStatusException(ResponseStatusException e, HttpServletRequest request) {
+        return handleErrorResponse(e, request);
+    }
+
+    /**
+     * 框架的 {@link ErrorResponseException} 族（如方法参数解析失败、版本协商失败）。
+     *
+     * @param e       语义化异常
+     * @param request 当前请求
+     * @return 统一响应
+     */
+    @ExceptionHandler(ErrorResponseException.class)
+    public R<Void> handleErrorResponseException(ErrorResponseException e, HttpServletRequest request) {
+        return handleErrorResponse(e, request);
+    }
+
+    /**
+     * 按异常携带的 HTTP 状态映射为业务码：4xx 记 warn 并回传原因，5xx 记 error 且不泄漏内部细节。
+     *
+     * @param e       实现了 {@link ErrorResponse} 的异常
+     * @param request 当前请求
+     * @return 统一响应
+     */
+    private R<Void> handleErrorResponse(ErrorResponse e, HttpServletRequest request) {
+        HttpStatusCode status = e.getStatusCode();
+        GlobalErrorCode code = toErrorCode(status);
+        String uri = LogSanitizer.sanitize(request.getRequestURI());
+        if (code == GlobalErrorCode.INTERNAL_ERROR) {
+            // 5xx 视为服务端故障：完整堆栈进日志，对外只给通用文案，避免把内部原因透给客户端
+            log.error("[系统异常] {} status={}", uri, status.value(), e);
+            return R.fail(code);
+        }
+        String detail = detailOf(e);
+        log.warn("[请求错误] {} status={} detail={}", uri, status.value(), LogSanitizer.sanitize(detail));
+        return detail == null || detail.isBlank() ? R.fail(code) : R.fail(code, detail);
+    }
+
+    /**
+     * 取异常携带的原因描述。
+     *
+     * @param e 语义化异常
+     * @return 原因；未提供时为 {@code null}
+     */
+    @Nullable
+    private static String detailOf(ErrorResponse e) {
+        return e.getBody().getDetail();
+    }
+
+    /**
+     * HTTP 状态码到业务码的映射。
+     *
+     * <p>未单列的状态按区间归类：5xx 归 {@link GlobalErrorCode#INTERNAL_ERROR}，其余 4xx 归
+     * {@link GlobalErrorCode#BAD_REQUEST}（4xx 一定是请求方问题，不能报成系统故障）。</p>
+     *
+     * @param status HTTP 状态码
+     * @return 对应业务码
+     */
+    private static GlobalErrorCode toErrorCode(HttpStatusCode status) {
+        return switch (status.value()) {
+            case 400 -> GlobalErrorCode.BAD_REQUEST;
+            case 401 -> GlobalErrorCode.UNAUTHORIZED;
+            case 403 -> GlobalErrorCode.FORBIDDEN;
+            case 404 -> GlobalErrorCode.NOT_FOUND;
+            case 405 -> GlobalErrorCode.METHOD_NOT_ALLOWED;
+            case 409 -> GlobalErrorCode.BUSINESS_ERROR;
+            case 413 -> GlobalErrorCode.PAYLOAD_TOO_LARGE;
+            case 415 -> GlobalErrorCode.UNSUPPORTED_MEDIA_TYPE;
+            case 429 -> GlobalErrorCode.TOO_MANY_REQUESTS;
+            default -> status.is5xxServerError()
+                ? GlobalErrorCode.INTERNAL_ERROR
+                : GlobalErrorCode.BAD_REQUEST;
+        };
     }
 
     /**

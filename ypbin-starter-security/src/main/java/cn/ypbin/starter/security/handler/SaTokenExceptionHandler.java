@@ -105,7 +105,9 @@ public class SaTokenExceptionHandler {
      */
     @ExceptionHandler(NotSafeException.class)
     public R<Void> handleNotSafe(NotSafeException e) {
-        log.warn("[二级认证未通过] {}", e.getMessage());
+        // 只记异常类型：Sa-Token 的异常 message 由框架拼接，部分子类会带出请求 token 原文，
+        // 与 handleNotLogin 的处理口径保持一致（见该方法注释）
+        log.warn("[二级认证未通过] type={}", e.getClass().getSimpleName());
         return R.fail(GlobalErrorCode.FORBIDDEN.getCode(), "需要完成二级认证");
     }
 
@@ -118,7 +120,11 @@ public class SaTokenExceptionHandler {
      */
     @ExceptionHandler(SaTokenException.class)
     public R<Void> handleSaTokenException(SaTokenException e) {
-        log.warn("[鉴权异常] {}: {}", e.getClass().getSimpleName(), e.getMessage());
+        // 不能记 e.getMessage()：Sa-Token 1.46 的 StpLogic 会在消息里拼接请求 token
+        // （如「Token-Session 获取失败，token 无效: <token>」），任何形式的原文或截断片段都不得入日志
+        // ——与 handleNotLogin 同口径，静态扫描同样会把「从 message 派生」的值判为敏感信息。
+        // 排查所需的信息由异常类型提供。
+        log.warn("[鉴权异常] type={}", e.getClass().getSimpleName());
         return R.fail(GlobalErrorCode.FORBIDDEN.getCode(), "当前鉴权模式下该操作不可用");
     }
 

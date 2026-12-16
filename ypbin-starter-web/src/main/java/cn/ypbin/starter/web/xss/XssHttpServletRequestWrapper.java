@@ -17,7 +17,11 @@ package cn.ypbin.starter.web.xss;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
@@ -79,5 +83,29 @@ public class XssHttpServletRequestWrapper extends HttpServletRequestWrapper {
     @Nullable
     public String getHeader(String name) {
         return XssCleaner.clean(super.getHeader(name));
+    }
+
+    /**
+     * 同名单头多值读取（如 {@code Accept}、{@code Cookie}）。
+     *
+     * <p>Servlet 允许同名头出现多次，{@code getHeader} 只返回第一个值、{@code getHeaders} 才能拿到
+     * 全部。此前只重写了 {@code getHeader}，用 {@code getHeaders} 或 {@code getHeaderNames} 枚举读取
+     * 的下游代码拿到的是<strong>未清洗</strong>的原始值——同一个头两种读法结果不同，防护是否生效
+     * 取决于调用方用了哪个 API。</p>
+     *
+     * @param name 请求头名
+     * @return 逐值清洗后的枚举；容器返回 {@code null} 时返回空枚举（不返回 {@code null}）
+     */
+    @Override
+    public Enumeration<String> getHeaders(String name) {
+        Enumeration<String> values = super.getHeaders(name);
+        if (values == null) {
+            return Collections.emptyEnumeration();
+        }
+        List<String> cleaned = new ArrayList<>();
+        while (values.hasMoreElements()) {
+            cleaned.add(XssCleaner.clean(values.nextElement()));
+        }
+        return Collections.enumeration(cleaned);
     }
 }
