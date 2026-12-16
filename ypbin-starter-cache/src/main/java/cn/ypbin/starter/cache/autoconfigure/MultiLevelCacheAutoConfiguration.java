@@ -63,7 +63,7 @@ import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 @AutoConfiguration(after = CacheAutoConfiguration.class)
 @ConditionalOnClass({Caffeine.class, StringRedisTemplate.class})
 @ConditionalOnProperty(prefix = MultiLevelCacheProperties.PREFIX, name = "enabled", havingValue = "true")
-@EnableConfigurationProperties(MultiLevelCacheProperties.class)
+@EnableConfigurationProperties({MultiLevelCacheProperties.class, CacheProperties.class})
 public class MultiLevelCacheAutoConfiguration {
 
     @Bean
@@ -97,6 +97,30 @@ public class MultiLevelCacheAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean(MultiLevelCacheService.class)
+    public MultiLevelCacheService cacheService(RedisTemplate<String, Object> redisTemplate,
+            Cache<String, Object> l1Cache,
+            ObjectProvider<CacheInvalidationPublisher> publisher,
+            ObjectProvider<CacheMetricsRecorder> metricsRecorder,
+            CacheProperties properties) {
+        CacheService l2 = new RedisCacheService(redisTemplate, properties.getLoadWaitTimeout());
+        return new MultiLevelCacheService(l2, l1Cache, publisher.getIfAvailable(),
+            metricsRecorder.getIfAvailable(() -> CacheMetricsRecorder.NOOP));
+    }
+
+    /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>本方法保留原签名仅为向后兼容：回源等待上限改为可配后，{@code @Bean} 方法需要额外的
+     * {@link CacheProperties} 参数。没有 {@code @Bean}，Spring 不会调用它。</p>
+     *
+     * @param redisTemplate   Redis 模板
+     * @param l1Cache         本地缓存
+     * @param publisher       失效广播发布器（可选）
+     * @param metricsRecorder 指标记录器（可选）
+     * @return 多级缓存服务（L2 使用默认回源等待上限）
+     * @deprecated 由 {@link #cacheService(RedisTemplate, Cache, ObjectProvider, ObjectProvider, CacheProperties)} 提供 Bean
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
     public MultiLevelCacheService cacheService(RedisTemplate<String, Object> redisTemplate,
             Cache<String, Object> l1Cache,
             ObjectProvider<CacheInvalidationPublisher> publisher,

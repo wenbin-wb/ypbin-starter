@@ -29,6 +29,11 @@ import cn.ypbin.starter.log.support.LogMaskModule;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -142,8 +147,98 @@ public class LogAutoConfiguration {
         return new LogCollector(userProvider, clientProvider, ipLocationResolver, objectMapper, clientIpResolver);
     }
 
+    /**
+     * 操作日志持久化执行器的持有者（log 模块自管，不依赖宿主的 {@code @EnableAsync}）。
+     *
+     * <p><strong>为什么自建而不是用 {@code @Async}</strong>：{@code @Async} 只有在宿主开启
+     * {@code @EnableAsync} 时才生效，log 模块不提供该开关——只引 log 模块的宿主会静默变成
+     * 「在请求线程里同步落库」，日志落库耗时直接计入接口响应时间。</p>
+     *
+     * <p><strong>为什么返回 {@link LogExecutorHolder} 而不是 {@link ExecutorService}</strong>：
+     * {@code ExecutorService} 是 {@code Executor}，直接注册会让 Boot 的
+     * {@code TaskExecutionAutoConfiguration}（{@code @ConditionalOnMissingBean(Executor.class)}）
+     * 不再创建 {@code applicationTaskExecutor}，宿主的 {@code @Async} 会失去默认执行器。持有者不实现
+     * 任何执行器接口，因此不参与该条件判定。</p>
+     *
+     * <p>线程池固定大小 + 有界队列 + {@link ThreadPoolExecutor.CallerRunsPolicy}：队列满时在调用线程
+     * 执行，压力回传给业务方而不是丢日志（审计记录丢失比一次慢调用更糟）。{@code async=false} 时不装配，
+     * 监听器退化为同步。</p>
+     *
+     * @param properties 日志配置
+     * @return 执行器持有者
+     */
+    @Bean(name = "logExecutorHolder")
+    @ConditionalOnMissingBean(name = "logExecutorHolder")
+    @ConditionalOnProperty(prefix = LogProperties.PREFIX, name = "async", havingValue = "true",
+        matchIfMissing = true)
+    public LogExecutorHolder logExecutorHolder(LogProperties properties) {
+        return new LogExecutorHolder(buildLogExecutor(properties));
+    }
+
+    /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>本方法保留原签名仅为向后兼容：执行器 Bean 改为 {@link LogExecutorHolder} 类型
+     * （避免以 {@code Executor} 类型暴露而顶掉 Boot 的 {@code applicationTaskExecutor}）。
+     * 这里每次调用都会新建一个线程池，<strong>调用方负责关闭</strong>；容器装配走
+     * {@link #logExecutorHolder(LogProperties)}。</p>
+     *
+     * @param properties 日志配置
+     * @return 新建的日志执行器（调用方负责 shutdown）
+     * @deprecated 由 {@link #logExecutorHolder(LogProperties)} 提供 Bean
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
+    public ExecutorService logExecutor(LogProperties properties) {
+        return buildLogExecutor(properties);
+    }
+
+    private static ExecutorService buildLogExecutor(LogProperties properties) {
+        int poolSize = Math.max(1, properties.getAsyncPoolSize());
+        int queueCapacity = Math.max(1, properties.getAsyncQueueCapacity());
+        AtomicInteger sequence = new AtomicInteger();
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(poolSize, poolSize, 60L, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(queueCapacity),
+            runnable -> {
+                Thread thread = new Thread(runnable, "ypbin-log-" + sequence.incrementAndGet());
+                thread.setDaemon(true);
+                return thread;
+            },
+            new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        log.info("[ypbin-starter] 操作日志异步执行器已启用：poolSize={}, queueCapacity={}。",
+            poolSize, queueCapacity);
+        return executor;
+    }
+
+    /**
+     * 操作日志事件监听器（异步提交到 log 模块自管执行器；未装配执行器时同步落库）。
+     *
+     * <p>依赖用 {@link LogExecutorHolder} 而不是 {@link ExecutorService}：后者按类型注入会与宿主
+     * 自带的 {@code ExecutorService} Bean 冲突（{@code NoUniqueBeanDefinitionException}，
+     * 启动直接失败）。</p>
+     *
+     * @param logDao         日志持久化入口
+     * @param holderProvider log 模块自管的执行器持有者（可选）
+     * @return 事件监听器
+     */
     @Bean
     @ConditionalOnMissingBean
+    public LogEventListener logEventListener(LogDao logDao, ObjectProvider<LogExecutorHolder> holderProvider) {
+        LogExecutorHolder holder = holderProvider.getIfAvailable();
+        return new LogEventListener(logDao, holder == null ? null : holder.getExecutor());
+    }
+
+    /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>本方法保留原签名仅为向后兼容：需要注入 log 模块自管执行器后，{@code @Bean} 方法增加了
+     * {@link ObjectProvider} 参数。没有 {@code @Bean}，Spring 不会调用它，返回的监听器是同步落库形态。</p>
+     *
+     * @param logDao 日志持久化入口
+     * @return 同步形态的事件监听器
+     * @deprecated 由 {@link #logEventListener(LogDao, ObjectProvider)} 提供 Bean
+     */
+    @Deprecated(since = "4.4.2", forRemoval = false)
     public LogEventListener logEventListener(LogDao logDao) {
         return new LogEventListener(logDao);
     }
