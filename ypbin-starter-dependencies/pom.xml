@@ -72,7 +72,7 @@
         -->
         <nullaway.packages>cn.ypbin.starter.__nullaway_placeholder__</nullaway.packages>
         <nullaway.version>0.14.4</nullaway.version>
-        <error-prone.version>2.53.0</error-prone.version>
+        <error-prone.version>2.54.0</error-prone.version>
     </properties>
 
     <dependencyManagement>
