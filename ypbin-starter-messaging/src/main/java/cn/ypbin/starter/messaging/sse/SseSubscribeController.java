@@ -20,6 +20,7 @@ import cn.ypbin.starter.core.exception.GlobalErrorCode;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -43,11 +44,19 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * <p>该端点仅在存在 {@link SseUserIdResolver} Bean（如引入 security 模块）时注册。业务方可关闭内置端点
  * （{@code ypbin.sse.register-endpoint=false}），自行编写带鉴权的订阅端点并调用 {@link SseEmitterManager#connect}。</p>
  *
+ * <p><strong>断线重连补推</strong>：浏览器的 {@code EventSource} 自动重连时会把最后收到的事件 ID 放进
+ * {@code Last-Event-ID} 请求头，本端点把它原样交给 {@link SseEmitterManager#connectAll(Set, String)}，
+ * 由后者补发积压事件（缓冲区启用时，见 {@code ypbin.sse.event-store.*}）。管理器的单参入口在补推语义下
+ * 仍然可用（等价于「不带游标」）。</p>
+ *
  * @author wenbin
  * @since 2026-07-31
  */
 @RestController
 public class SseSubscribeController {
+
+    /** 浏览器自动重连时回传最后事件 ID 的请求头（SSE 规范字段名，不可改）。 */
+    static final String LAST_EVENT_ID_HEADER = "Last-Event-ID";
 
     private final SseEmitterManager manager;
 
@@ -82,16 +91,37 @@ public class SseSubscribeController {
     }
 
     /**
+     * 建立 SSE 订阅（不带断线补推游标的单参入口）。
+     *
+     * <p>保留该重载是<strong>二进制兼容</strong>所需：它已随本类发布，删除或改签名会让既有调用方
+     * （含宿主自建的订阅端点、既有单测）在升级后 {@code NoSuchMethodError}。语义等价于
+     * {@code subscribe(ticket, null)}，即「首次连接、不补推」。Spring MVC 映射的是带
+     * {@code Last-Event-ID} 的重载。</p>
+     *
+     * @param ticket 一次性订阅票据，可选；Header 令牌鉴权场景下由换票端点签发
+     * @return SseEmitter
+     */
+    public SseEmitter subscribe(@Nullable String ticket) {
+        return subscribe(ticket, null);
+    }
+
+    /**
      * 建立 SSE 订阅。路径由配置项决定，通过 {@code produces} 声明为事件流。
      *
      * <p>带 {@code ticket} 则消费票据取用户，否则从登录态解析；两者都拿不到用户则抛
      * {@link GlobalErrorCode#UNAUTHORIZED}。任何情况下都不接收前端传入的 userId。</p>
      *
-     * @param ticket 一次性订阅票据，可选；Header 令牌鉴权场景下由换票端点签发
+     * <p>浏览器 {@code EventSource} 自动重连时会自带 {@code Last-Event-ID} 请求头，这里取出后交给管理器
+     * 补发积压事件；首次连接（无该头）时与不带游标的行为完全一致。</p>
+     *
+     * @param ticket      一次性订阅票据，可选；Header 令牌鉴权场景下由换票端点签发
+     * @param lastEventId 客户端上报的最后事件 ID，可选（{@code null}/空串表示不补推）
      * @return SseEmitter
      */
     @GetMapping(value = "${ypbin.sse.path:/ypbin/sse/subscribe}", produces = "text/event-stream")
-    public SseEmitter subscribe(@RequestParam(value = "ticket", required = false) @Nullable String ticket) {
+    public SseEmitter subscribe(
+        @RequestParam(value = "ticket", required = false) @Nullable String ticket,
+        @RequestHeader(value = LAST_EVENT_ID_HEADER, required = false) @Nullable String lastEventId) {
         String userId = (ticket != null && !ticket.isEmpty())
             ? ticketStore.consume(ticket).orElseThrow(() -> new BusinessException(GlobalErrorCode.UNAUTHORIZED))
             : userIdResolver.resolve().orElseThrow(() -> new BusinessException(GlobalErrorCode.UNAUTHORIZED));
@@ -104,6 +134,6 @@ public class SseSubscribeController {
         if (audiences.isEmpty()) {
             throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
         }
-        return manager.connectAll(audiences);
+        return manager.connectAll(audiences, lastEventId);
     }
 }

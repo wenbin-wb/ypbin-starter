@@ -23,6 +23,7 @@ import cn.ypbin.starter.messaging.sse.JacksonSseFanoutCodec;
 import cn.ypbin.starter.messaging.sse.RedisSseFanoutPublisher;
 import cn.ypbin.starter.messaging.sse.RedisSseTicketStore;
 import cn.ypbin.starter.messaging.sse.SseEmitterManager;
+import cn.ypbin.starter.messaging.sse.SseEventStore;
 import cn.ypbin.starter.messaging.sse.SseFanoutBridge;
 import cn.ypbin.starter.messaging.sse.SseFanoutCodec;
 import cn.ypbin.starter.messaging.sse.SseFanoutSubscriber;
@@ -257,6 +258,67 @@ class SseAutoConfigurationTest {
                 assertThat(context.getBean(SseFanoutCodec.class)).isInstanceOf(CustomCodec.class);
                 assertThat(context.getBean(SseEmitterManager.class).getCodec()).isInstanceOf(CustomCodec.class);
             });
+    }
+
+    /**
+     * 断线补推缓冲默认装配，且<strong>真的被回填进管理器</strong>。
+     *
+     * <p>只断言「Bean 存在」是不够的：回填走的是独立接线 Bean（{@code sseEventStoreWiring}），
+     * 一旦接线失效，管理器拿不到缓冲 ⇒ 客户端带 {@code Last-Event-ID} 重连也补不出任何事件，
+     * 而容器启动、推送、日志全都正常——正是本仓反复出现的「装配了但空转」形态。</p>
+     */
+    @Test
+    void registersEventStoreByDefaultAndWiresItIntoManager() {
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(SseEventStore.class);
+            assertThat(context.getBean(SseEmitterManager.class).getEventStore())
+                .as("事件缓冲必须回填进管理器，否则 Last-Event-ID 补推静默失效")
+                .isSameAs(context.getBean(SseEventStore.class));
+        });
+    }
+
+    @Test
+    void eventStoreDisabled_leavesManagerWithoutBuffer() {
+        runner.withPropertyValues("ypbin.sse.event-store.enabled=false").run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(SseEventStore.class);
+            assertThat(context.getBean(SseEmitterManager.class).getEventStore())
+                .as("关闭补推后管理器不得持有缓冲")
+                .isNull();
+        });
+    }
+
+    @Test
+    void bindsEventStoreCapacityPerAudience() {
+        runner.withPropertyValues("ypbin.sse.event-store.capacity-per-audience=7").run(context -> {
+            SseProperties properties = context.getBean(SseProperties.class);
+            assertThat(properties.getEventStore().isEnabled()).isTrue();
+            assertThat(properties.getEventStore().getCapacityPerAudience()).isEqualTo(7);
+        });
+    }
+
+    /** 宿主自定义缓冲区同样必须被回填（{@code @ConditionalOnMissingBean} 让位后不能丢接线）。 */
+    @Test
+    void userDefinedEventStoreWinsAndIsWiredIntoManager() {
+        runner.withUserConfiguration(CustomEventStoreConfig.class).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(SseEventStore.class)).isSameAs(CustomEventStoreConfig.STORE);
+            assertThat(context.getBean(SseEmitterManager.class).getEventStore())
+                .isSameAs(CustomEventStoreConfig.STORE);
+        });
+    }
+
+    /** 宿主自定义缓冲：只用于验证「谁被选中 + 是否接线」。 */
+    @Configuration(proxyBeanMethods = false)
+    static class CustomEventStoreConfig {
+
+        private static final SseEventStore STORE = new SseEventStore(3);
+
+        @Bean
+        SseEventStore customEventStore() {
+            return STORE;
+        }
     }
 
     /** 宿主自备的 mapper（此处即测试）——只提供类型，不启动任何 Jackson 自动配置。 */

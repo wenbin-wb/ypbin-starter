@@ -16,9 +16,11 @@
 package cn.ypbin.starter.messaging.sse;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,6 +32,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,6 +53,12 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * 以避免回环。桥不存在（无 Redis）时退化为纯单实例投递，行为与此前完全一致。</p>
  *
  * <p>推送路径通过虚拟线程执行器异步分发，每个连接的发送互相隔离，一个慢客户端不会阻塞其他连接或调用方线程。</p>
+ *
+ * <p><strong>断线重连补推</strong>：装配了 {@link SseEventStore}（{@code ypbin.sse.event-store.enabled}，
+ * 默认开启）时，定向推送（{@link #sendToUser}/{@link #sendToAudience}）与跨实例投递
+ * （{@link #deliverLocal}）的每条事件都会带一个单调递增的事件 ID 并写入缓冲区；
+ * {@link #connect(String, String)} 收到客户端上报的 {@code Last-Event-ID} 后，先补发积压事件再返回连接，
+ * 使断线期间的消息不再静默丢失。广播（{@link #broadcast}）没有 audience 维度，不进入回放缓冲。</p>
  *
  * @author wenbin
  * @since 2026-08-15
@@ -93,6 +102,24 @@ public class SseEmitterManager implements DisposableBean {
     private final SseFanoutCodec codec;
 
     /**
+     * 断线补推事件缓冲区；{@code null} 表示未启用（{@code ypbin.sse.event-store.enabled=false} 或宿主未装配），
+     * 此时 {@link #connect(String, String)} 退回「只建连、不补推」的既有行为。
+     *
+     * <p>同样用 {@code volatile} + setter：装配发生在 {@code @Bean} 阶段，注入回填能让宿主自定义
+     * {@link SseEventStore} 时也照常生效（见 {@code SseAutoConfiguration} 的接线 Bean）。</p>
+     */
+    @Nullable
+    private volatile SseEventStore eventStore;
+
+    /**
+     * 事件 ID 发号器：单实例内单调递增。
+     *
+     * <p>用数值而非 UUID，是因为 {@link SseEventStore#since(String, String)} 需要按大小比较「谁更新」；
+     * 进程重启后从 1 重新发号，跨序列的游标由缓冲区按「回放整个缓冲」兜底（见该类 Javadoc）。</p>
+     */
+    private final AtomicLong eventSequence = new AtomicLong();
+
+    /**
      * 单实例构造器（无跨实例扇出，行为与此前完全一致）。
      *
      * @param timeoutMillis          连接超时（毫秒），0 表示不设总超时
@@ -130,6 +157,28 @@ public class SseEmitterManager implements DisposableBean {
     }
 
     /**
+     * 回填断线补推事件缓冲区（{@code null} 表示不做补推）。
+     *
+     * @param eventStore 事件缓冲区，可为 {@code null}
+     */
+    public void setEventStore(@Nullable SseEventStore eventStore) {
+        this.eventStore = eventStore;
+    }
+
+    /**
+     * 当前断线补推事件缓冲区。
+     *
+     * <p>装配用例据此断言「容器里的缓冲区真的被回填进了管理器」——只看 Bean 存在无法证明这一点，
+     * 而补推失效恰恰是「Bean 在、管理器没拿到」这种装配问题（见 {@code SseAutoConfiguration} 的接线 Bean）。</p>
+     *
+     * @return 事件缓冲区；未启用补推时为 {@code null}
+     */
+    @Nullable
+    public SseEventStore getEventStore() {
+        return eventStore;
+    }
+
+    /**
      * 当前扇出载荷编解码器（发布侧与订阅侧<strong>唯一</strong>的 codec 来源）。
      *
      * <p>发布时写进帧的 {@code codecId} 与 {@link SseFanoutSubscriber} 的比对/解码都取这里，故
@@ -159,6 +208,20 @@ public class SseEmitterManager implements DisposableBean {
      */
     public SseEmitter connect(String userId) {
         return connectAudience(userId);
+    }
+
+    /**
+     * 为指定用户建立 SSE 连接，并按客户端上报的 {@code Last-Event-ID} 补发积压事件。
+     *
+     * <p>补推是<strong>同步</strong>的（在返回 emitter 之前完成），这样客户端拿到的响应里积压事件一定排在
+     * 实时事件之前，不会出现乱序。缓冲区未启用时等价于 {@link #connect(String)}。</p>
+     *
+     * @param userId      用户标识（扇出目标键）
+     * @param lastEventId 客户端上报的最后事件 ID（可为 {@code null} 或空串，表示不补推）
+     * @return 新建的 SseEmitter，交给 Controller 返回给客户端
+     */
+    public SseEmitter connect(String userId, @Nullable String lastEventId) {
+        return connectAll(Set.of(userId), lastEventId);
     }
 
     /**
@@ -287,6 +350,17 @@ public class SseEmitterManager implements DisposableBean {
      * @return 新建的 SseEmitter，交给 Controller 返回给客户端
      */
     public SseEmitter connectAll(Set<String> audiences) {
+        return connectAll(audiences, null);
+    }
+
+    /**
+     * 为多个扇出目标建立一个连接并注册，并按 {@code Last-Event-ID} 补发积压事件。
+     *
+     * @param audiences   扇出目标键集合（非空）
+     * @param lastEventId 客户端上报的最后事件 ID（可为 {@code null} 或空串，表示不补推）
+     * @return 新建的 SseEmitter，交给 Controller 返回给客户端
+     */
+    public SseEmitter connectAll(Set<String> audiences, @Nullable String lastEventId) {
         if (audiences == null || audiences.isEmpty()) {
             // 调用方契约要求非空集合；真出现空集合时抛异常而不是静默建一条 userId 连接（避免掩盖调用错误）
             throw new IllegalArgumentException("audiences 不能为空");
@@ -316,8 +390,77 @@ public class SseEmitterManager implements DisposableBean {
         } catch (IOException e) {
             cancelHeartbeat(heartbeat);
             unregister.run();
+            return emitter;
+        }
+        // 补推在「连接已注册」之后、返回 emitter 之前完成：积压事件先于任何实时事件到达客户端。
+        // 补推发送失败说明连接已死，与初始帧失败同等处置（回收连接），不把死连接留在注册表里。
+        if (!isBlank(lastEventId) && !replayBacklog(keys, emitter, lastEventId)) {
+            cancelHeartbeat(heartbeat);
+            unregister.run();
         }
         return emitter;
+    }
+
+    /**
+     * 向新连接补发缓冲区里积压的事件。
+     *
+     * <p>一条连接可能注册在多个 audience 下（{@link #connectAll(Set)}），跨 audience 的缓冲可能包含同一条
+     * 事件（同一次推送同时命中多个维度），故按事件 ID 去重后再发，避免客户端收到重复帧。</p>
+     *
+     * @param audiences   该连接注册的扇出目标键
+     * @param emitter     新连接
+     * @param lastEventId 客户端上报的最后事件 ID（{@code null}/空白表示「不补推」，由调用方先判空）
+     * @return 全部补发成功返回 {@code true}；任一帧发送失败返回 {@code false}（调用方回收连接）
+     */
+    private boolean replayBacklog(List<String> audiences, SseEmitter emitter, @Nullable String lastEventId) {
+        SseEventStore store = eventStore;
+        if (store == null) {
+            // 未启用缓冲：按既有行为建连即返回，不假装补偿（静默补 0 条与「没这能力」对外都无法区分）
+            log.debug("[ypbin-starter] SSE 未启用事件缓冲，跳过断线补推：audiences={}, lastEventId={}",
+                audiences, lastEventId);
+            return true;
+        }
+        if (isBlank(lastEventId)) {
+            // 无游标（首次连接）：不补推，避免把整个缓冲当成新事件重复下发
+            return true;
+        }
+        Set<String> replayed = new LinkedHashSet<>();
+        for (String audience : audiences) {
+            for (SseEvent event : store.since(audience, lastEventId)) {
+                if (!replayed.add(event.id())) {
+                    continue;
+                }
+                try {
+                    SseEmitter.SseEventBuilder builder = SseEmitter.event()
+                        .id(event.id())
+                        .name(event.eventType());
+                    if (event.data() != null) {
+                        builder.data(event.data());
+                    }
+                    emitter.send(builder);
+                } catch (Exception e) {
+                    // 与 doSend 同口径：发送失败即客户端已断开，保留 debug（每次断开必现，升 WARN 会刷屏）
+                    log.debug("[ypbin-starter] SSE 断线补推发送失败，回收连接：audience={}, eventId={}",
+                        audience, event.id(), e);
+                    return false;
+                }
+            }
+        }
+        if (!replayed.isEmpty()) {
+            log.debug("[ypbin-starter] SSE 断线补推完成：audiences={}, lastEventId={}, replayed={}",
+                audiences, lastEventId, replayed.size());
+        }
+        return true;
+    }
+
+    /**
+     * 入参是否「没有可用游标」。
+     *
+     * @param value 游标文本（可为 {@code null}）
+     * @return {@code null} 或全空白返回 {@code true}
+     */
+    private static boolean isBlank(@Nullable String value) {
+        return value == null || value.isBlank();
     }
 
     /**
@@ -369,10 +512,12 @@ public class SseEmitterManager implements DisposableBean {
      * 若按注册键逐个发送，同一客户端会收到重复事件。</p>
      */
     private void dispatchBroadcastLocal(String eventName, @Nullable Object data) {
+        // 广播没有 audience 维度，无法按 audience 回放，故只发号、不落补推缓冲（见类注释）
+        String eventId = nextEventId();
         Set<SseEmitter> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         emitters.forEach((audience, set) -> set.forEach(emitter -> {
             if (seen.add(emitter)) {
-                sendExecutor.execute(() -> doSend(audience, emitter, eventName, data));
+                sendExecutor.execute(() -> doSend(audience, emitter, eventId, eventName, data));
             }
         }));
     }
@@ -394,24 +539,58 @@ public class SseEmitterManager implements DisposableBean {
         if (audience == null) {
             return;
         }
+        // 跨实例投递也进补推缓冲：本实例客户端断线重连时要能补回「别人实例发来、我已投递过」的事件
+        String eventId = remember(audience, message.event(), data);
         Set<SseEmitter> set = emitters.get(audience);
         if (set == null || set.isEmpty()) {
             return;
         }
         for (SseEmitter emitter : set) {
-            sendExecutor.execute(() -> doSend(audience, emitter, message.event(), data));
+            sendExecutor.execute(() -> doSend(audience, emitter, eventId, message.event(), data));
         }
     }
 
     /** 只投本实例连接（不发布）。 */
     private void dispatchLocal(String audience, String eventName, Object data) {
+        // 先入缓冲再投递：客户端若在投递途中断开，重连时仍能补到这条（缓冲里有、手上没有）
+        String eventId = remember(audience, eventName, data);
         Set<SseEmitter> set = emitters.get(audience);
         if (set == null || set.isEmpty()) {
             return;
         }
         for (SseEmitter emitter : set) {
-            sendExecutor.execute(() -> doSend(audience, emitter, eventName, data));
+            sendExecutor.execute(() -> doSend(audience, emitter, eventId, eventName, data));
         }
+    }
+
+    /**
+     * 记录一条定向事件到补推缓冲，并返回本次派发的事件 ID。
+     *
+     * <p>未启用缓冲时<strong>仍然发号</strong>：客户端照常能拿到 {@code id:} 行、照常会在重连时回传
+     * {@code Last-Event-ID}，只是服务端不保留历史（补推为空）。这样「先开缓冲再观察 ID 是否连续」
+     * 不需要改客户端。</p>
+     *
+     * @param audience  扇出目标键
+     * @param eventName 事件名
+     * @param data      载荷（可为 {@code null}）
+     * @return 事件 ID
+     */
+    private String remember(String audience, String eventName, @Nullable Object data) {
+        String eventId = nextEventId();
+        SseEventStore store = eventStore;
+        if (store != null) {
+            store.store(audience, new SseEvent(eventId, eventName, data, Instant.now()));
+        }
+        return eventId;
+    }
+
+    /**
+     * 为本次派发生成事件 ID（单调递增的十进制字符串）。
+     *
+     * @return 事件 ID
+     */
+    private String nextEventId() {
+        return Long.toString(eventSequence.incrementAndGet());
     }
 
     /**
@@ -507,12 +686,22 @@ public class SseEmitterManager implements DisposableBean {
         }
     }
 
-    private void doSend(String audience, SseEmitter emitter, String eventName, @Nullable Object data) {
+    /**
+     * 向单条连接发送一帧。
+     *
+     * @param audience  扇出目标键（仅用于日志与摘除）
+     * @param emitter   连接
+     * @param eventId   事件 ID（写进帧的 {@code id:} 行，客户端重连时回传为 {@code Last-Event-ID}）
+     * @param eventName 事件名
+     * @param data      载荷（可为 {@code null}）
+     */
+    private void doSend(String audience, SseEmitter emitter, String eventId, String eventName,
+                        @Nullable Object data) {
         try {
             // SseEventBuilder.data(...) 不接受 null（NullAway 亦不允许）。null 载荷在本模块有明确语义：
             // 「事件名 + 空数据」——多实例扇出时对象载荷无法被默认 codec 承载，订阅方解码得到 null，
             // 此时应把事件名照常投出去（客户端按事件名处理），而不是整个事件都不发。
-            SseEmitter.SseEventBuilder builder = SseEmitter.event().name(eventName);
+            SseEmitter.SseEventBuilder builder = SseEmitter.event().id(eventId).name(eventName);
             if (data != null) {
                 builder.data(data);
             }

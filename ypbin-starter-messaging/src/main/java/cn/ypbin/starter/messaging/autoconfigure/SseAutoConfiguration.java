@@ -23,6 +23,7 @@ import cn.ypbin.starter.messaging.sse.RedisSseFanoutPublisher;
 import cn.ypbin.starter.messaging.sse.RedisSseTicketStore;
 import cn.ypbin.starter.messaging.sse.SseAudienceResolver;
 import cn.ypbin.starter.messaging.sse.SseEmitterManager;
+import cn.ypbin.starter.messaging.sse.SseEventStore;
 import cn.ypbin.starter.messaging.sse.SseFanoutBridge;
 import cn.ypbin.starter.messaging.sse.SseFanoutCodec;
 import cn.ypbin.starter.messaging.sse.SseFanoutSubscriber;
@@ -260,6 +261,56 @@ public class SseAutoConfiguration {
             if (fanoutBridge != null) {
                 sseEmitterManager.setFanoutBridge(fanoutBridge);
             }
+        }
+    }
+
+    /**
+     * 断线补推事件缓冲区（{@code ypbin.sse.event-store.*}，默认开启）。
+     *
+     * <p>只保留最近若干条事件供 {@code Last-Event-ID} 补推，容量由
+     * {@code ypbin.sse.event-store.capacity-per-audience}（默认 100）控制；关闭开关即整套补推能力下线，
+     * 实时推送行为不变（{@link SseEventStore} 有完整语义说明）。</p>
+     *
+     * @param properties SSE 配置项
+     * @return 事件缓冲区
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = SseProperties.EventStore.PREFIX, name = "enabled", havingValue = "true",
+        matchIfMissing = true)
+    public SseEventStore sseEventStore(SseProperties properties) {
+        return new SseEventStore(properties.getEventStore().getCapacityPerAudience());
+    }
+
+    /**
+     * 把容器里的 {@link SseEventStore} 回填给管理器——<strong>不论它是本模块装配的还是宿主自定义的</strong>
+     * （与 {@link #sseFanoutWiring} 同一模式、同一理由：{@code sseEventStore()} 带
+     * {@code @ConditionalOnMissingBean}，宿主自定义实现时工厂方法不执行，回填点若只写在该方法体内，
+     * 管理器就永远拿不到缓冲区 ⇒ 断线补推<strong>静默失效</strong>）。
+     *
+     * <p>用 {@link ObjectProvider} 在 Bean 实例化阶段取值，而不是 {@code @ConditionalOnBean}：后者只看得到
+     * 先于本类处理完的 Bean 定义（本仓反复出现的顺序陷阱）。</p>
+     *
+     * @param sseEmitterManager 连接管理器
+     * @param sseEventStores    容器中的事件缓冲区（可能不存在 = 关闭了补推）
+     * @return 回填结果占位 Bean（仅为让本方法被容器执行）
+     */
+    @Bean
+    SseEventStoreWiring sseEventStoreWiring(SseEmitterManager sseEmitterManager,
+                                            ObjectProvider<SseEventStore> sseEventStores) {
+        return new SseEventStoreWiring(sseEmitterManager, sseEventStores.getIfAvailable());
+    }
+
+    /**
+     * 事件缓冲区回填的执行体（仅承载「管理器 ↔ 缓冲区」的接线，不注册任何公开能力）。
+     *
+     * @author wenbin
+     * @since 2026-12-22
+     */
+    static final class SseEventStoreWiring {
+
+        SseEventStoreWiring(SseEmitterManager sseEmitterManager, @Nullable SseEventStore eventStore) {
+            sseEmitterManager.setEventStore(eventStore);
         }
     }
 

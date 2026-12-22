@@ -23,6 +23,8 @@ import cn.ypbin.starter.gateway.auth.GatewayAuthProvider;
 import cn.ypbin.starter.gateway.blocklist.AccessBlocklistGlobalFilter;
 import cn.ypbin.starter.gateway.blocklist.ReactiveBlocklistStore;
 import cn.ypbin.starter.gateway.blocklist.ReactiveRedisBlocklistStore;
+import cn.ypbin.starter.gateway.filter.AccessLogGlobalFilter;
+import cn.ypbin.starter.gateway.filter.AccessLogProperties;
 import cn.ypbin.starter.gateway.filter.GatewayAuthGlobalFilter;
 import cn.ypbin.starter.gateway.filter.HeaderSanitizeGlobalFilter;
 import cn.ypbin.starter.gateway.filter.InternalPathBlockGlobalFilter;
@@ -68,13 +70,38 @@ import tools.jackson.databind.ObjectMapper;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
 @ConditionalOnProperty(prefix = GatewayProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties({GatewayProperties.class, RateLimitProperties.class,
-    InternalPathBlockProperties.class, BlocklistProperties.class})
+    InternalPathBlockProperties.class, BlocklistProperties.class, AccessLogProperties.class})
 public class GatewayAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
     public RequestIdGlobalFilter requestIdGlobalFilter(GatewayProperties properties) {
         return new RequestIdGlobalFilter(properties.getRequestIdHeader());
+    }
+
+    /**
+     * 访问日志过滤器（GitHub issue #258）。
+     *
+     * <p>默认开启（{@code ypbin.gateway.access-log.enabled} 的 {@code matchIfMissing=true}）：网关是南北向
+     * 流量的唯一入口，缺了入口日志就无法回答「请求有没有到网关 / 谁拒的 / 多慢」。顺序取
+     * {@code ypbin.gateway.access-log.order}（默认 {@link AccessLogProperties#DEFAULT_ORDER}），
+     * 使其排在鉴权/限流/黑名单之后、能读到最终响应状态。</p>
+     *
+     * <p>本方法只依赖配置属性与自身代码，<b>刻意不声明 {@code @ConditionalOnBean} 判定任何第三方类型</b>
+     * ——那会引入「必须写 {@code @AutoConfigureAfter}」的顺序陷阱（见本仓
+     * {@code AutoConfigurationOrderingTest} 与 {@link InternalPathBlockGlobalFilter} 的同类说明）。</p>
+     *
+     * @param accessLogProperties 访问日志配置项
+     * @param gatewayProperties   网关配置项（复用其中的请求 ID 头名，避免两处配置漂移）
+     * @return 访问日志过滤器
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = AccessLogProperties.PREFIX, name = "enabled",
+        havingValue = "true", matchIfMissing = true)
+    public AccessLogGlobalFilter accessLogGlobalFilter(AccessLogProperties accessLogProperties,
+                                                       GatewayProperties gatewayProperties) {
+        return new AccessLogGlobalFilter(accessLogProperties, gatewayProperties.getRequestIdHeader());
     }
 
     @Bean

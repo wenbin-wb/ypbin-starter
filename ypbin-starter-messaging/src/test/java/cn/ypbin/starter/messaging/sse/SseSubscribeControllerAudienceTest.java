@@ -21,7 +21,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import cn.ypbin.starter.core.exception.BusinessException;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * {@link SseSubscribeController} 的 audience 维度用例。
@@ -80,5 +82,45 @@ class SseSubscribeControllerAudienceTest {
             .isInstanceOf(BusinessException.class);
         // 关键：不得留下无人匹配的僵尸连接
         assertThat(manager.onlineAudiences()).isEmpty();
+    }
+
+    /**
+     * 断线重连：浏览器自动回传的 {@code Last-Event-ID} 必须被原样交给管理器，否则内置端点永远补不出消息
+     * （管理器侧再完善也没有入口触发）。
+     */
+    @Test
+    void passesLastEventIdToManager() {
+        AtomicReference<String> captured = new AtomicReference<>();
+        SseEmitterManager manager = new SseEmitterManager(60_000L, 0) {
+            @Override
+            public SseEmitter connectAll(Set<String> audiences, String lastEventId) {
+                captured.set(lastEventId);
+                return super.connectAll(audiences, lastEventId);
+            }
+        };
+        SseSubscribeController controller = new SseSubscribeController(manager, USER, NO_TICKET);
+
+        controller.subscribe(null, "42");
+
+        assertThat(captured.get()).isEqualTo("42");
+        assertThat(manager.onlineAudiences()).containsExactly("u1");
+    }
+
+    /** 首次连接（无 {@code Last-Event-ID}）不得凭空造出游标：必须按「不补推」处理。 */
+    @Test
+    void firstConnectionPassesNoLastEventId() {
+        AtomicReference<String> captured = new AtomicReference<>("unset");
+        SseEmitterManager manager = new SseEmitterManager(60_000L, 0) {
+            @Override
+            public SseEmitter connectAll(Set<String> audiences, String lastEventId) {
+                captured.set(lastEventId);
+                return super.connectAll(audiences, lastEventId);
+            }
+        };
+        SseSubscribeController controller = new SseSubscribeController(manager, USER, NO_TICKET);
+
+        controller.subscribe(null);
+
+        assertThat(captured.get()).isNull();
     }
 }
