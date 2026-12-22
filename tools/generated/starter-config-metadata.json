@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T05:38:52.026Z",
+  "generatedAt": "2026-12-22T06:04:00.036Z",
   "sourceRoot": "ypbin-starter",
   "methodology": [
     "扫描各模块 target/classes/META-INF/spring-configuration-metadata.json（spring-boot-configuration-processor 产物）",
@@ -258,7 +258,7 @@
           "defaultValue": true,
           "required": false,
           "requiredWhen": null,
-          "description": "是否启用 AI 模块，默认开启",
+          "description": "是否启用 AI 模块（伞开关，默认开启；关闭后 chat/rag/vector-store/memory/tool 全部不装配）",
           "allowedValues": [],
           "enablement": "配置值为 true 时满足该自动装配条件；未配置时同样满足。",
           "safetyNotes": [],
@@ -266,7 +266,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-ai/src/main/java/cn/ypbin/starter/ai/autoconfigure/AiProperties.java",
-              "line": 32
+              "line": 40
             }
           ],
           "default": true,
@@ -276,7 +276,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-ai/src/main/java/cn/ypbin/starter/ai/autoconfigure/AiProperties.java",
-              "line": 32
+              "line": 40
             }
           ],
           "group": "ypbin.ai",
@@ -14292,10 +14292,10 @@
           "key": "ypbin.xxl-job.glue-enabled",
           "type": "java.lang.Boolean",
           "defaultDefined": true,
-          "defaultValue": true,
+          "defaultValue": false,
           "required": false,
           "requiredWhen": null,
-          "description": "是否启用 GLUE（非 BEAN）模式任务（3.5.0 新增，执行器维度；默认 true）。",
+          "description": "是否启用 GLUE（非 BEAN）模式任务（3.5.0 新增，执行器维度；**默认关闭**）。",
           "allowedValues": [],
           "enablement": "绑定后由对应模块读取；模块需满足类路径和自动装配条件。",
           "safetyNotes": [],
@@ -14303,17 +14303,17 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-xxljob/src/main/java/cn/ypbin/starter/xxljob/autoconfigure/XxlJobProperties.java",
-              "line": 89
+              "line": 92
             }
           ],
-          "default": true,
+          "default": false,
           "values": [],
           "notes": [],
           "source": [
             {
               "kind": "java-property",
               "path": "ypbin-starter-xxljob/src/main/java/cn/ypbin/starter/xxljob/autoconfigure/XxlJobProperties.java",
-              "line": 89
+              "line": 92
             }
           ],
           "group": "ypbin.xxl-job",

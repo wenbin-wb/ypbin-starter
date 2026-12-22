@@ -107,6 +107,9 @@
   （编码分隔符/非法百分号编码）按 fail-closed 不命中白名单/排除规则；`BlocklistMatcher` 复用同一实现并
   补上矩阵参数剥离。网关入口清洗默认追加 `X-Gateway-Signed` / `X-Internal-Token`，并包含自定义
   `trustedSourceHeader`（认证后由网关重写，客户端伪造头不再透传）。
+- `DefaultLoginClientService` / `IdentityHeaderFilter`（P2 安全）：客户端密钥与网关来源标记比较改用
+  `MessageDigest#isEqual` 常量时间比较（与 `InternalTokenVerifier` 同口径），消除基于 `String#equals`
+  首字节早退的计时探测面。
 
 **Web 与国际化**
 
@@ -163,6 +166,9 @@
 - `TreeUtils` / `ArgumentFingerprint` / `SpelKeyResolver`（#249，P2）：`flatten`/`findNode`/`prune` 与
   数组指纹补环/深度防护（成环数据不再 OOM/栈溢出）；`SpelKeyResolver` 支持混合 SpEL 表达式
   （如 `'order:' + #id`）与 `#p0`/`#a0` 位置别名，静态键 `order#create` 仍按静态值返回。
+- `XxlJobProperties`（P1 安全）：`glueEnabled` 默认值由 `true` 改为 `false`（GLUE 模式允许调度中心
+  下发源码到执行器进程执行）；平台统一使用 `@XxlJob` 注册 BEAN 任务，确需 GLUE 模式的宿主显式配置
+  `ypbin.xxl-job.glue-enabled=true`。
 
 **Web 与国际化**
 
@@ -196,6 +202,10 @@
   `StarterDiagnosticEndpoint` 区分 `declaredAutoConfigurations` 与基于 `ConditionEvaluationReport` 的
   `activeAutoConfigurations`，扫描异常记录完整堆栈。worker 模板 `glue-enabled` 默认注释改为 `false`；
   `ypbin-init.mjs` 校验 CHANGELOG 版本已在 Maven Central 发布（或用 `--starter-version` 显式覆盖）。
+- `AiAutoConfiguration` 族（P1）：`ypbin.ai.enabled` 伞开关此前只约束 memory/tool，chat、rag、
+  vector-store 与流式用量告警配置各自独立判断且未统一绑定 `AiProperties`。现 chat / rag / vector-store /
+  stream-options 均叠加 `ypbin.ai.enabled=true`（`matchIfMissing = true`），并在 chat / rag /
+  memory / tool 自动装配统一纳入 `@EnableConfigurationProperties(AiProperties.class)`。
 
 ### 变更（可见行为）
 
@@ -213,6 +223,10 @@
   且 `getParameterValues` 返回副本；下游若曾就地修改该 Map，需改为自行复制。
 - 开启可重复读后，表单请求的 `getParameter*` 语义与未开启时一致（此前会丢参数）——依赖「读不到表单
   参数」这一缺陷行为的调用方需重新验证。
+- **`ypbin.xxl-job.glue-enabled` 默认改为 `false`**：升级后不再默认接收 GLUE 源码下发任务，仅执行
+  `@XxlJob` 注册的 BEAN 任务；确需 GLUE 模式的宿主需显式配置 `ypbin.xxl-job.glue-enabled=true`。
+- **`ypbin.ai.enabled=false` 现生效于全部 AI 子模块**：关闭该伞开关后 chat / rag / vector-store /
+  memory / tool 及流式用量告警自动装配全部停用；启用时宿主可直接注入 `AiProperties`。
 
 ### 依赖
 

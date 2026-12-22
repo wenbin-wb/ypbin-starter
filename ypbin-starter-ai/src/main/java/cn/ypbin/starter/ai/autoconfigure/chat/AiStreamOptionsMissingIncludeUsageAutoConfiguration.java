@@ -15,11 +15,13 @@
  */
 package cn.ypbin.starter.ai.autoconfigure.chat;
 
+import cn.ypbin.starter.ai.autoconfigure.AiProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySource;
@@ -54,6 +56,7 @@ import org.springframework.core.env.Environment;
  */
 @AutoConfiguration
 @ConditionalOnClass(ChatModel.class)
+@ConditionalOnProperty(prefix = AiProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
 public class AiStreamOptionsMissingIncludeUsageAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(AiStreamOptionsMissingIncludeUsageAutoConfiguration.class);

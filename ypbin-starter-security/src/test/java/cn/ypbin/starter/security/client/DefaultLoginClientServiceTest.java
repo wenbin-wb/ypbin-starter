@@ -103,6 +103,16 @@ class DefaultLoginClientServiceTest {
     }
 
     @Test
+    void requireClientShouldRejectNullSecret() {
+        LoginClientRequest request = new LoginClientRequest("web-admin", "ACCOUNT");
+        DefaultLoginClientService service = service(client());
+
+        assertThatThrownBy(() -> service.requireClient(request))
+            .isInstanceOf(LoginClientException.class)
+            .hasMessage("客户端认证失败");
+    }
+
+    @Test
     void requireClientShouldUseDefaultClientId() {
         DefaultLoginClientService service = service(client());
         LoginClientRequest request = new LoginClientRequest(null, "ACCOUNT");

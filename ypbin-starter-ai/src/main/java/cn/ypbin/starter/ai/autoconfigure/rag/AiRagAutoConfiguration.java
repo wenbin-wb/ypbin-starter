@@ -15,6 +15,7 @@
  */
 package cn.ypbin.starter.ai.autoconfigure.rag;
 
+import cn.ypbin.starter.ai.autoconfigure.AiProperties;
 import cn.ypbin.starter.ai.rag.AiRagService;
 import cn.ypbin.starter.ai.rag.DefaultAiRagService;
 import org.slf4j.Logger;
@@ -101,7 +102,8 @@ import org.springframework.context.annotation.Bean;
 })
 @ConditionalOnClass(VectorStore.class)
 @ConditionalOnProperty(prefix = AiRagProperties.PREFIX, name = "enabled", havingValue = "true")
-@EnableConfigurationProperties(AiRagProperties.class)
+@ConditionalOnProperty(prefix = AiProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
+@EnableConfigurationProperties({AiRagProperties.class, AiProperties.class})
 public class AiRagAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(AiRagAutoConfiguration.class);
