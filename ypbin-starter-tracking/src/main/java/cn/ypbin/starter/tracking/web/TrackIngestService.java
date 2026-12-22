@@ -95,6 +95,9 @@ public class TrackIngestService {
     /** IPv4 单段最大值 */
     private static final int MAX_IPV4_OCTET_VALUE = 255;
 
+    /** 十进制进位基数 */
+    private static final int DECIMAL_RADIX = 10;
+
     /** IPv4-mapped IPv6 前缀里的标记段（RFC 4291 的 0xffff） */
     private static final String IPV4_MAPPED_HEXTET = "ffff";
 
@@ -332,24 +335,37 @@ public class TrackIngestService {
             return false;
         }
         for (String octet : octets) {
-            if (octet.isEmpty() || octet.length() > MAX_IPV4_OCTET_DIGITS || !isDecimal(octet)) {
-                return false;
-            }
-            if (Integer.parseInt(octet) > MAX_IPV4_OCTET_VALUE) {
+            int value = parseIpv4Octet(octet);
+            if (value < 0 || value > MAX_IPV4_OCTET_VALUE) {
                 return false;
             }
         }
         return true;
     }
 
-    private static boolean isDecimal(String octet) {
+    /**
+     * 解析 IPv4 单段（1~3 位十进制数字）；非法（空、过长、含非数字）返回 {@code -1}。
+     *
+     * <p>不用 {@code Integer#parseInt}：即使已前置校验，解析本身仍可能抛
+     * {@code NumberFormatException}（CodeQL 报「未捕获」）；逐位累加同时完成校验与数值计算，
+     * 无异常路径。</p>
+     *
+     * @param octet IPv4 单段字符串
+     * @return 段值 0~999，非法返回 -1
+     */
+    private static int parseIpv4Octet(String octet) {
+        if (octet.isEmpty() || octet.length() > MAX_IPV4_OCTET_DIGITS) {
+            return -1;
+        }
+        int value = 0;
         for (int index = 0; index < octet.length(); index++) {
             char ch = octet.charAt(index);
             if (ch < '0' || ch > '9') {
-                return false;
+                return -1;
             }
+            value = value * DECIMAL_RADIX + (ch - '0');
         }
-        return true;
+        return value;
     }
 
     private String maskIpv4(String ip) {
