@@ -229,7 +229,10 @@ public class StrictDataPermissionInterceptor extends DataPermissionInterceptor {
         if (!(statement instanceof Delete delete)) {
             return sql;
         }
-        if (hasItems(delete.getJoins()) || hasItems(delete.getUsingList()) || hasItems(delete.getTables())) {
+        // getUsingList() 在 JSqlParser 5.x 已废弃（官方注释：由 getUsingFromItemList 取代），
+        // 两者读的是同一份 usingFromItemList；改用新 API 避免废弃调用。
+        if (hasItems(delete.getJoins()) || hasItems(delete.getUsingFromItemList())
+            || hasItems(delete.getTables())) {
             throw joinRejected("DELETE", statementId);
         }
         return sql;
