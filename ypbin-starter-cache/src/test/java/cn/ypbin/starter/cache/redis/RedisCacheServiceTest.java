@@ -16,17 +16,30 @@
 package cn.ypbin.starter.cache.redis;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 
@@ -310,6 +323,143 @@ class RedisCacheServiceTest {
             .isEqualTo(RedisCacheService.DEFAULT_LOAD_WAIT_TIMEOUT);
         assertThat(field.get(new RedisCacheService(redisTemplate, Duration.ofSeconds(2))))
             .isEqualTo(Duration.ofSeconds(2));
+    }
+
+    @Test
+    void deleteByPrefixShouldUseScanAndDeleteInBatches() {
+        // 必须走 SCAN 游标（而非阻塞的 KEYS），并按步长分批 DEL
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        Cursor<String> cursor = cursor("user:1", "user:2", "user:3");
+        doReturn(cursor).when(redisTemplate).scan(any(ScanOptions.class));
+        doReturn(3L).when(redisTemplate).delete(any(java.util.Collection.class));
+        RedisCacheService cache = new RedisCacheService(redisTemplate, null, 100);
+
+        assertThat(cache.deleteByPrefix("user:")).isEqualTo(3L);
+
+        ArgumentCaptor<ScanOptions> captor = ArgumentCaptor.forClass(ScanOptions.class);
+        verify(redisTemplate).scan(captor.capture());
+        assertThat(captor.getValue().getPattern()).as("前缀必须转义后拼 *").isEqualTo("user:*");
+        assertThat(captor.getValue().getCount()).as("COUNT 取构造时的步长").isEqualTo(100L);
+        verify(redisTemplate, never()).keys(anyString());
+    }
+
+    @Test
+    void deleteByPrefixShouldSplitIntoMultipleBatchesWhenExceedingScanCount() {
+        // 105 个 key + 步长 100：必须分两批 DEL，且累加返回（104 个真实命中）
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        List<String> keys = new ArrayList<>();
+        for (int i = 0; i < 105; i++) {
+            keys.add("prefix:" + i);
+        }
+        doReturn(cursor(keys.toArray(new String[0]))).when(redisTemplate).scan(any(ScanOptions.class));
+        // doReturn(...).doReturn(...) 对同方法多次调用返回不同值；anyList() 确保匹配 List 参数
+        doReturn(100L).doReturn(4L).when(redisTemplate).delete(anyList());
+        RedisCacheService cache = new RedisCacheService(redisTemplate, null, 100);
+
+        assertThat(cache.deleteByPrefix("prefix:")).isEqualTo(104L);
+
+        ArgumentCaptor<java.util.Collection<String>> captor = ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(redisTemplate, times(2)).delete(captor.capture());
+        assertThat(captor.getAllValues().get(0)).as("第一批取满步长").hasSize(100);
+        assertThat(captor.getAllValues().get(1)).as("最后一批收尾").hasSize(5);
+    }
+
+    @Test
+    void deleteByPrefixShouldEscapeGlobMetacharacters() {
+        // 前缀里的 * 若不转义会变成通配符，误删同名不同前缀的 key
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        doReturn(cursor()).when(redisTemplate).scan(any(ScanOptions.class));
+        RedisCacheService cache = new RedisCacheService(redisTemplate);
+
+        cache.deleteByPrefix("a*b[");
+
+        ArgumentCaptor<ScanOptions> captor = ArgumentCaptor.forClass(ScanOptions.class);
+        verify(redisTemplate).scan(captor.capture());
+        assertThat(captor.getValue().getPattern()).isEqualTo("a\\*b\\[*");
+    }
+
+    @Test
+    void deleteByPrefixShouldRejectEmptyPrefix() {
+        RedisCacheService cache = new RedisCacheService(redisTemplate());
+
+        assertThatThrownBy(() -> cache.deleteByPrefix(""))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void batchGetShouldPipelineAllGetsAndSkipMisses() {
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        // pipeline 结果顺序与入参一致；null 表示未命中，哨兵也按未命中处理
+        doReturn(Arrays.asList("v1", null, "__YPBIN_NULL__")).when(redisTemplate).executePipelined((org.springframework.data.redis.core.SessionCallback<?>) org.mockito.ArgumentMatchers.any());
+        RedisCacheService cache = new RedisCacheService(redisTemplate);
+
+        Map<String, String> result = cache.batchGet(List.of("k1", "k2", "k3"), String.class);
+
+        assertThat(result).as("只含命中键，未命中与哨兵不放进结果").containsExactly(Map.entry("k1", "v1"));
+        verify(redisTemplate).executePipelined((org.springframework.data.redis.core.SessionCallback<?>) org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void batchGetShouldReturnEmptyMapForEmptyInput() {
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        RedisCacheService cache = new RedisCacheService(redisTemplate);
+
+        assertThat(cache.batchGet(List.of(), String.class)).isEmpty();
+        verify(redisTemplate, never()).executePipelined((org.springframework.data.redis.core.SessionCallback<?>) org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void batchGetShouldRejectNullElementsBeforeSendingPipeline() {
+        RedisCacheService cache = new RedisCacheService(redisTemplate());
+
+        assertThatThrownBy(() -> cache.batchGet(Arrays.asList("k1", null), String.class))
+            .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void batchSetShouldPipelineAllSetsWithTtl() {
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        doReturn(List.of()).when(redisTemplate).executePipelined((org.springframework.data.redis.core.SessionCallback<?>) org.mockito.ArgumentMatchers.any());
+        RedisCacheService cache = new RedisCacheService(redisTemplate);
+
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put("k1", "v1");
+        entries.put("k2", "v2");
+        cache.batchSet(entries, Duration.ofMinutes(5));
+
+        verify(redisTemplate).executePipelined((org.springframework.data.redis.core.SessionCallback<?>) org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void batchSetShouldSkipRedisOnEmptyInput() {
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        RedisCacheService cache = new RedisCacheService(redisTemplate);
+
+        cache.batchSet(Map.of(), Duration.ofMinutes(5));
+
+        verify(redisTemplate, never()).executePipelined((org.springframework.data.redis.core.SessionCallback<?>) org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void constructorShouldClampScanCount() throws Exception {
+        // 越界步长必须夹取到 [100, 500]，否则极端配置会把 Redis 拖入长阻塞或把迭代次数放大
+        var field = RedisCacheService.class.getDeclaredField("scanCount");
+        field.setAccessible(true);
+
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        assertThat(field.get(new RedisCacheService(redisTemplate, null, 1))).isEqualTo(100);
+        assertThat(field.get(new RedisCacheService(redisTemplate, null, 10_000))).isEqualTo(500);
+        assertThat(field.get(new RedisCacheService(redisTemplate, null, 200))).isEqualTo(200);
+        assertThat(field.get(new RedisCacheService(redisTemplate, null, 300))).isEqualTo(300);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Cursor<String> cursor(String... keys) {
+        Cursor<String> cursor = mock(Cursor.class);
+        AtomicInteger index = new AtomicInteger();
+        when(cursor.hasNext()).thenAnswer(invocation -> index.get() < keys.length);
+        when(cursor.next()).thenAnswer(invocation -> keys[index.getAndIncrement()]);
+        return cursor;
     }
 
     @SuppressWarnings("unchecked")

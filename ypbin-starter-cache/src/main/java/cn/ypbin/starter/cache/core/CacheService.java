@@ -17,6 +17,7 @@ package cn.ypbin.starter.cache.core;
 
 import java.time.Duration;
 import java.util.Collection;
+import java.util.Map;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
@@ -92,6 +93,65 @@ public interface CacheService {
      * @return 删除数量
      */
     long delete(Collection<String> keys);
+
+    /**
+     * 按前缀批量删除（{@code SCAN} 游标 + 分批 {@code DEL}，不阻塞 Redis）。
+     *
+     * <p>语义上等价于「删掉所有以 {@code prefix} 开头的 key」，但实现必须用 {@code SCAN} 游标迭代
+     * 而非 {@code KEYS}：{@code KEYS} 是 O(N) 且全程阻塞单线程，生产环境上千万 key 会直接把 Redis
+     * 拖到超时；{@code SCAN} 每轮只扫描配置的步长（默认 200）并让出执行权，对线上流量友好。</p>
+     *
+     * <p>前缀按<strong>字面</strong>匹配，不做通配符解释：调用方传 {@code user:} 即删除
+     * {@code user:*}；{@code *}、{@code ?} 等字符会被 {@code SCAN} 当作通配符，故实现内部必须对它们
+     * 做转义，避免「传 {@code a*b} 意外命中 {@code axxb}」这类越界删除。</p>
+     *
+     * <p>非法参数（{@code null} 或空前缀）直接拒绝：空前缀的 {@code SCAN MATCH *} 会扫描全库，
+     * 属于误用而非合法调用。返回值为<strong>实际删除成功的 key 个数</strong>（重复/已过期的 key
+     * 不计入），扫描期间新写入的同前缀 key <strong>不保证</strong>被删除（{@code SCAN} 的
+     * 弱一致性保证，属 Redis 语义而非实现缺陷）。</p>
+     *
+     * @param prefix 键前缀（非空，按字面匹配）
+     * @return 实际删除的键数量
+     * @since 2026-12-22
+     */
+    long deleteByPrefix(String prefix);
+
+    /**
+     * 批量读取（单次 pipeline 往返）。
+     *
+     * <p>{@code keys.size()} 次单独 {@code GET} 会产生同等数量的 RTT；批量接口要求实现在一次
+     * pipeline 内完成，把网络往返压缩到 O(1)。返回的 Map <strong>只包含命中的键</strong>：
+     * 未命中的键不放进结果（不放 {@code null} 值），调用方用 {@code containsKey} 判断命中，
+     * 避免 {@code Map.get} 返回 null 时无法区分「未命中」与「命中且值为空」。</p>
+     *
+     * <p>防穿透的空值哨兵（{@code __YPBIN_NULL__}）与单键 {@link #get(String, Class)} 同口径
+     * 翻译成「未命中」，不出现在结果里。</p>
+     *
+     * @param keys 键集合
+     * @param type 期望类型（仅作类型标记，类型还原由值序列化器负责）
+     * @param <K>  键类型（实现按其字符串形式寻址）
+     * @param <T>  值类型
+     * @return 命中的键值对；入参为空集时返回空 Map（<strong>不为 {@code null}</strong>）
+     * @since 2026-12-22
+     */
+    <K, T> Map<K, T> batchGet(Collection<K> keys, Class<T> type);
+
+    /**
+     * 批量写入（单次 pipeline 往返）。
+     *
+     * <p>所有键使用同一 {@code ttl}；{@code ttl} 为 {@code null} 表示永不过期（与
+     * {@link #set(String, Object)} 一致，靠业务主动失效清理）。实现应在一次 pipeline 内完成全部
+     * 写入，避免逐键 RTT。</p>
+     *
+     * <p>入参为空 Map 时不做任何 Redis 操作（空 pipeline 无意义）。</p>
+     *
+     * @param entries 键值对（键按其字符串形式寻址）
+     * @param ttl     统一过期时长，{@code null} 表示永不过期
+     * @param <K>     键类型
+     * @param <T>     值类型
+     * @since 2026-12-22
+     */
+    <K, T> void batchSet(Map<K, T> entries, @Nullable Duration ttl);
 
     /**
      * 判断键是否存在。

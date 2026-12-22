@@ -17,13 +17,19 @@ package cn.ypbin.starter.cache.util;
 
 import cn.ypbin.starter.core.util.SpringUtils;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ScanOptions;
 
 /**
  * Redis 全能力静态工具。
@@ -40,6 +46,32 @@ import org.springframework.data.redis.core.RedisTemplate;
  * @since 2026-07-31
  */
 public final class RedisUtils {
+
+    private static final Logger log = LoggerFactory.getLogger(RedisUtils.class);
+
+    /**
+     * 按前缀删除时 SCAN 步长的默认值。
+     *
+     * <p>也是 {@code ypbin.cache.batch-delete.scan-count} 的默认值（配置类直接引用本常量，
+     * 避免两处各写一份而悄悄分叉）。</p>
+     *
+     * @since 2026-12-22
+     */
+    public static final int DEFAULT_SCAN_COUNT = 200;
+
+    /**
+     * SCAN 步长下限：更小的值会让扫描迭代次数急剧膨胀。
+     *
+     * @since 2026-12-22
+     */
+    public static final int MIN_SCAN_COUNT = 100;
+
+    /**
+     * SCAN 步长上限：更大的值会让单次 SCAN 阻塞时间变长。
+     *
+     * @since 2026-12-22
+     */
+    public static final int MAX_SCAN_COUNT = 500;
 
     @Nullable
     @SuppressWarnings("unchecked")
@@ -142,6 +174,146 @@ public final class RedisUtils {
      */
     public static Set<String> keys(String pattern) {
         return redis().keys(pattern);
+    }
+
+    /**
+     * 按前缀批量删除 key（{@code SCAN} 游标迭代 + 分批 {@code DEL}）。
+     *
+     * <p>使用默认扫描步长 {@value #DEFAULT_SCAN_COUNT}；需要按配置调整请用
+     * {@link #deleteBatchByPrefix(String, int)}。</p>
+     *
+     * @param prefix 键前缀（非空，按字面匹配）
+     * @return 实际删除的键数量
+     * @since 2026-12-22
+     */
+    public static long deleteBatchByPrefix(String prefix) {
+        return deleteBatchByPrefix(prefix, DEFAULT_SCAN_COUNT);
+    }
+
+    /**
+     * 按前缀批量删除 key（{@code SCAN} 游标迭代 + 分批 {@code DEL}），可指定扫描步长。
+     *
+     * <p>Redis 模板取容器中的 {@code redisTemplate}；完整语义（字面匹配、日志口径、弱一致性）
+     * 见 {@link #deleteByPrefix(RedisTemplate, String, int)}。已有模板实例时应直接调该重载。</p>
+     *
+     * @param prefix    键前缀（非空，按字面匹配）
+     * @param scanCount SCAN 的 {@code COUNT} 参数（越界值会夹取到
+     *                  [{@value #MIN_SCAN_COUNT}, {@value #MAX_SCAN_COUNT}]）
+     * @return 实际删除的键数量
+     * @since 2026-12-22
+     */
+    public static long deleteBatchByPrefix(String prefix, int scanCount) {
+        return deleteByPrefix(redis(), prefix, scanCount);
+    }
+
+    /**
+     * 按前缀批量删除 key（{@code SCAN} 游标迭代 + 分批 {@code DEL}）的<strong>模板显式版</strong>。
+     *
+     * <p>与 {@link #deleteBatchByPrefix(String, int)} 同一实现，区别只在 Redis 模板由调用方给出：
+     * 静态门面版依赖 {@link SpringUtils} 取容器中的 {@code redisTemplate}，而 Spring 组件（如
+     * {@code RedisCacheService}）手里已有注入的模板实例，走本重载可避免「在有容器依赖的静态查找里
+     * 绕一圈」——既省一次查表，也让单元测试可以直接传 mock。</p>
+     *
+     * <p><strong>为什么不用 {@code KEYS}</strong>：{@code KEYS} 是 O(N) 且全程阻塞 Redis 单线程，
+     * 千万级 key 的库上直接把线上请求拖到超时；{@code SCAN} 每轮只处理一个步长的键并把执行权交回
+     * 事件循环，对线上流量友好。</p>
+     *
+     * <p><strong>前缀按字面匹配</strong>：{@code * ? [ ] \} 是 {@code SCAN MATCH} 的通配元字符，
+     * 调用方传的 {@code a*b} 若不做转义会意外命中 {@code axxb}——越界删除的代价远大于少删，故本方法
+     * 一律转义后再拼 {@code *}。</p>
+     *
+     * <p><strong>日志口径</strong>：删除总数超出单批阈值时记一条 DEBUG 汇总（批次数与数量），
+     * <strong>从不记录 key 名本身</strong>——缓存键常含用户 ID、手机号等标识，写进日志即等于
+     * 把敏感信息落盘。前缀属于调用方显式传入的参数，保留在日志里便于定位是哪一路清理在跑。</p>
+     *
+     * <p>扫描期间新写入的同前缀 key 不保证被删除（{@code SCAN} 的弱一致性语义）；重复或已过期的
+     * key 不计入返回值。</p>
+     *
+     * @param redisTemplate Redis 模板（非空）
+     * @param prefix        键前缀（非空，按字面匹配）
+     * @param scanCount     SCAN 的 {@code COUNT} 参数（越界值会夹取到
+     *                      [{@value #MIN_SCAN_COUNT}, {@value #MAX_SCAN_COUNT}]）
+     * @return 实际删除的键数量
+     * @throws NullPointerException     {@code redisTemplate} 或 {@code prefix} 为 {@code null}
+     * @throws IllegalArgumentException {@code prefix} 为空串（空前缀会扫描全库，属误用）
+     * @since 2026-12-22
+     */
+    public static long deleteByPrefix(RedisTemplate<String, Object> redisTemplate, String prefix, int scanCount) {
+        Objects.requireNonNull(redisTemplate, "redisTemplate 不能为空");
+        Objects.requireNonNull(prefix, "prefix 不能为空");
+        if (prefix.isEmpty()) {
+            throw new IllegalArgumentException("prefix 不能为空串：空前缀的匹配模式等价于扫描整个库");
+        }
+        int count = normalizeScanCount(scanCount);
+        ScanOptions options = ScanOptions.scanOptions().match(toGlobPattern(prefix)).count(count).build();
+
+        long deleted = 0L;
+        int batches = 0;
+        List<String> batch = new ArrayList<>(count);
+        try (Cursor<String> cursor = redisTemplate.scan(options)) {
+            while (cursor.hasNext()) {
+                batch.add(cursor.next());
+                if (batch.size() >= count) {
+                    deleted += deleteCollected(redisTemplate, batch);
+                    batches++;
+                }
+            }
+        }
+        if (!batch.isEmpty()) {
+            deleted += deleteCollected(redisTemplate, batch);
+            batches++;
+        }
+        if (deleted > count) {
+            // 删除量超出单批阈值（即真的发生了分批）时才记：单批内完成是常态，逐批刷日志会淹掉有用信息。
+            // 只记数量与批次数，绝不记 key 名——缓存键常含用户 ID/手机号，落日志等于敏感信息泄漏。
+            log.debug("[ypbin-starter] 按前缀删除缓存超出单批阈值，已分批完成：prefix={}，共 {} 批，删除 {} 个 key（阈值 {}）",
+                prefix, batches, deleted, count);
+        }
+        return deleted;
+    }
+
+    /**
+     * 删除已收集的一批 key 并清空入参容器。
+     *
+     * @param redisTemplate Redis 模板
+     * @param batch         待删除的键集合（调用后会被清空以复用容器）
+     * @return 本批实际删除数量
+     */
+    private static long deleteCollected(RedisTemplate<String, Object> redisTemplate, List<String> batch) {
+        // 传 List.copyOf 副本：batch 随后被 clear 复用，若传原引用，调用方（如 ArgumentCaptor）
+        // 在引用上看到的是已清空的集合；不可变副本防止这类"共享引用后改"的隐患。
+        Long removed = redisTemplate.delete(List.copyOf(batch));
+        batch.clear();
+        return removed == null ? 0L : removed;
+    }
+
+    /**
+     * 把 SCAN 步长夹取到 [{@value #MIN_SCAN_COUNT}, {@value #MAX_SCAN_COUNT}]。
+     *
+     * @param scanCount 原始配置值
+     * @return 夹取后的值
+     * @since 2026-12-22
+     */
+    public static int normalizeScanCount(int scanCount) {
+        return Math.min(MAX_SCAN_COUNT, Math.max(MIN_SCAN_COUNT, scanCount));
+    }
+
+    /**
+     * 把字面前缀转成 {@code SCAN MATCH} 的 glob 模式：转义元字符后追加 {@code *}。
+     *
+     * @param prefix 字面前缀
+     * @return glob 模式，如 {@code user:} → {@code user:*}
+     */
+    static String toGlobPattern(String prefix) {
+        StringBuilder out = new StringBuilder(prefix.length() + 8);
+        for (int i = 0; i < prefix.length(); i++) {
+            char ch = prefix.charAt(i);
+            if (ch == '*' || ch == '?' || ch == '[' || ch == ']' || ch == '\\') {
+                out.append('\\');
+            }
+            out.append(ch);
+        }
+        return out.append('*').toString();
     }
 
     /**
