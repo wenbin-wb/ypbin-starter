@@ -17,6 +17,8 @@ package cn.ypbin.starter.cache.autoconfigure;
 
 import cn.ypbin.starter.cache.core.CacheService;
 import cn.ypbin.starter.cache.multilevel.CacheInvalidationListener;
+import cn.ypbin.starter.cache.multilevel.CacheInvalidationListenerContainer;
+import cn.ypbin.starter.cache.multilevel.CacheInvalidationListenerRegistrar;
 import cn.ypbin.starter.cache.multilevel.CacheInvalidationPublisher;
 import cn.ypbin.starter.cache.multilevel.CacheMetricsRecorder;
 import cn.ypbin.starter.cache.multilevel.MicrometerCacheMetrics;
@@ -29,9 +31,9 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.UUID;
+import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -49,7 +51,10 @@ import org.springframework.data.redis.listener.RedisMessageListenerContainer;
  *
  * <p>仅在类路径同时存在 Caffeine 与 spring-data-redis 且 {@code ypbin.cache.multi-level.enabled=true} 时生效：
  * 以 L1（Caffeine）包裹 L2（Redis {@link RedisCacheService}）构成多级缓存，并覆盖默认 {@link CacheService} Bean。
- * 开启失效广播时，基于 Redis Pub/Sub 在多实例间同步 L1 失效。</p>
+ * 开启失效广播时，基于 Redis Pub/Sub 在多实例间同步 L1 失效。订阅者单独成 Bean：自建容器时在容器
+ * {@code @Bean} 内挂载，宿主已提供 {@link RedisMessageListenerContainer} 时由
+ * {@link CacheInvalidationListenerRegistrar} 挂到宿主容器上——两条路径都必须挂上，否则跨实例一致会在
+ * 无任何报错的情况下失效（issue #202）。</p>
  *
  * <p><strong>类级 {@code @ConditionalOnClass} 必须同时纳入 {@link StringRedisTemplate}：</strong>本类多个
  * {@code @Bean} 方法签名直接引用 Redis 类型（{@code StringRedisTemplate}/{@code RedisTemplate}/
@@ -131,11 +136,53 @@ public class MultiLevelCacheAutoConfiguration {
     }
 
     /**
-     * 失效广播订阅容器：收到其它实例的失效消息后摘除本地 L1。
+     * 失效广播订阅者：收到其它实例的失效消息后摘除本地 L1。
+     *
+     * <p>独立成 Bean（不再内联在容器 {@code @Bean} 里）：容器可能由本配置自建，也可能由宿主提供，
+     * 订阅者必须两种情况下都挂上去，否则跨实例一致会<strong>静默失效</strong>（issue #202）。</p>
      */
     @Bean
-    @ConditionalOnBean(CacheInvalidationPublisher.class)
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = MultiLevelCacheProperties.PREFIX, name = "invalidation-broadcast",
+        havingValue = "true", matchIfMissing = true)
+    public CacheInvalidationListener cacheInvalidationListener(MultiLevelCacheService cacheService,
+            String cacheInstanceId) {
+        return new CacheInvalidationListener(cacheService, cacheInstanceId);
+    }
+
+    /**
+     * 自建失效广播订阅容器：仅在宿主没有提供 {@link RedisMessageListenerContainer} 时创建。
+     *
+     * <p>用 {@link CacheInvalidationListenerContainer} 标记「订阅已在建 Bean 时挂好」，
+     * 供 {@link CacheInvalidationListenerRegistrar} 跳过、避免重复挂载。</p>
+     */
+    @Bean
     @ConditionalOnMissingBean(RedisMessageListenerContainer.class)
+    @ConditionalOnProperty(prefix = MultiLevelCacheProperties.PREFIX, name = "invalidation-broadcast",
+        havingValue = "true", matchIfMissing = true)
+    public CacheInvalidationListenerContainer cacheInvalidationListenerContainer(RedisConnectionFactory connectionFactory,
+            CacheInvalidationListener cacheInvalidationListener, MultiLevelCacheProperties properties) {
+        CacheInvalidationListenerContainer container = new CacheInvalidationListenerContainer();
+        container.setConnectionFactory(connectionFactory);
+        container.addMessageListener(cacheInvalidationListener, new ChannelTopic(properties.getInvalidationChannel()));
+        return container;
+    }
+
+    /**
+     * 公开 API 兼容入口（<b>不再注册为 Bean</b>）。
+     *
+     * <p>本方法保留原签名仅为向后兼容：订阅者拆成独立 Bean、容器改为
+     * {@link CacheInvalidationListenerContainer} 后，原 {@code @Bean} 方法签名发生变化。
+     * 没有 {@code @Bean}，Spring 不会调用它。</p>
+     *
+     * @param connectionFactory Redis 连接工厂
+     * @param cacheService      多级缓存服务
+     * @param properties        多级缓存配置
+     * @param cacheInstanceId   当前实例标识
+     * @return 自建的失效广播订阅容器（调用方负责启动/销毁）
+     * @deprecated 由 {@link #cacheInvalidationListenerContainer(RedisConnectionFactory, CacheInvalidationListener, MultiLevelCacheProperties)} 提供 Bean
+     */
+    @Deprecated(since = "4.5.0", forRemoval = false)
     public RedisMessageListenerContainer cacheInvalidationListenerContainer(RedisConnectionFactory connectionFactory,
             MultiLevelCacheService cacheService, MultiLevelCacheProperties properties, String cacheInstanceId) {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
@@ -143,6 +190,21 @@ public class MultiLevelCacheAutoConfiguration {
         container.addMessageListener(new CacheInvalidationListener(cacheService, cacheInstanceId),
             new ChannelTopic(properties.getInvalidationChannel()));
         return container;
+    }
+
+    /**
+     * 宿主已自带 {@link RedisMessageListenerContainer} 时，把缓存失效订阅者挂到该容器上。
+     *
+     * <p>不这么做时，{@code @ConditionalOnMissingBean} 会让自建容器缺席，订阅者随之消失且无任何报错——各实例
+     * L1 只能等 {@code local-expire-seconds} 过期，脏读窗口等于 L1 TTL（issue #202 的真实触发条件）。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = MultiLevelCacheProperties.PREFIX, name = "invalidation-broadcast",
+        havingValue = "true", matchIfMissing = true)
+    public CacheInvalidationListenerRegistrar cacheInvalidationListenerRegistrar(ListableBeanFactory beanFactory,
+            CacheInvalidationListener cacheInvalidationListener, MultiLevelCacheProperties properties) {
+        return new CacheInvalidationListenerRegistrar(beanFactory, cacheInvalidationListener,
+            properties.getInvalidationChannel());
     }
 
     /**

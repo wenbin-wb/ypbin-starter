@@ -123,6 +123,11 @@
   立即可读」的 2 秒窗口、防抖窗口）在首次查询为空后，接下来 60 秒都读不到新写入的数据
   （`get` / `getOrLoad` / `exists` 都会命中哨兵）。改为取 `min(60s, 调用方 ttl)`；ttl 为
   `null`（永久缓存）或非正（`0` 写进 Redis 表示永不过期、负数不是合法 TTL）时仍用 60 秒上限防穿透。
+- `MultiLevelCacheAutoConfiguration`（P2，缓存一致性）：宿主一旦自带 `RedisMessageListenerContainer`，
+  自建的订阅容器因 `@ConditionalOnMissingBean(RedisMessageListenerContainer.class)` 不装配，而失效订阅者
+  原先内联在该自建容器里——于是跨实例失效订阅完全缺席且不报错，各实例 L1 只能等 `local-expire-seconds`
+  过期（脏读窗口等于 L1 TTL）。现在订阅者独立成 Bean：无宿主容器时用自建容器挂载，宿主已有容器时由
+  `CacheInvalidationListenerRegistrar` 在单例初始化完成后挂到宿主容器上（按类型跳过自建容器，幂等不重复挂载）。
 
 **Web 与国际化**
 
