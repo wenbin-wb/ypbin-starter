@@ -68,7 +68,29 @@ public class MqttAutoConfiguration {
                 ? new MqttDefaultFilePersistence(properties.getPersistenceDir())
                 : new MemoryPersistence();
         MqttClient client = new MqttClient(properties.getUrl(), clientId, persistence);
+        long waitSeconds = properties.getTimeToWait() > 0 ? properties.getTimeToWait() : DEFAULT_TIME_TO_WAIT_SECONDS;
+        // Paho 的 MqttClient.timeToWait 是毫秒；IMqttClient 接口未暴露，故在创建具体客户端时设置
+        client.setTimeToWait(waitSeconds * 1000L);
 
+        // 连接延后到 MqttSubscriber 挂好回调之后（由 MqttConnectionInitializer 完成）：
+        // 持久化会话的离线消息在 connect 完成后即投递，回调未就绪会丢弃这些消息
+        return client;
+    }
+
+    /**
+     * 连接初始化器：在 mqttSubscriber（已挂回调）之后连接客户端，失败时关闭并释放持久化文件锁。
+     * 供 mqttPublisher / mqttMessageHandlerRegistrar 作为依赖，确保它们使用前客户端已连接。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public MqttConnectionInitializer mqttConnectionInitializer(IMqttClient client, MqttSubscriber subscriber,
+            MqttProperties properties) {
+        MqttConnectionInitializer initializer = new MqttConnectionInitializer(client, properties);
+        initializer.connect();
+        return initializer;
+    }
+
+    private static MqttConnectOptions connectionOptions(MqttProperties properties) {
         MqttConnectOptions options = new MqttConnectOptions();
         options.setAutomaticReconnect(properties.isAutomaticReconnect());
         options.setMaxReconnectDelay(properties.getMaxReconnectDelay());
@@ -82,13 +104,49 @@ public class MqttAutoConfiguration {
         if (properties.getPassword() != null && !properties.getPassword().isBlank()) {
             options.setPassword(properties.getPassword().toCharArray());
         }
-        client.connect(options);
-        return client;
+        return options;
+    }
+
+    /** Paho 默认 timeToWait=-1 表示无限等待；配置为非正时回退到该默认值。 */
+    private static final int DEFAULT_TIME_TO_WAIT_SECONDS = 30;
+
+    /** MQTT 连接初始化器：连接失败时显式关闭客户端释放持久化资源。 */
+    public static final class MqttConnectionInitializer {
+
+        private final IMqttClient client;
+        private final MqttProperties properties;
+
+        public MqttConnectionInitializer(IMqttClient client, MqttProperties properties) {
+            this.client = client;
+            this.properties = properties;
+        }
+
+        void connect() {
+            if (client.isConnected()) {
+                return;
+            }
+            try {
+                client.connect(connectionOptions(properties));
+            } catch (Exception ex) {
+                try {
+                    if (client instanceof MqttClient mqttClient) {
+                        // MqttClient.close(boolean) 强制关闭并释放持久化文件锁
+                        mqttClient.close(true);
+                    } else {
+                        client.close();
+                    }
+                } catch (Exception closeEx) {
+                    ex.addSuppressed(closeEx);
+                }
+                throw new IllegalStateException("MQTT 连接失败，已关闭客户端释放持久化资源", ex);
+            }
+        }
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public MqttPublisher mqttPublisher(IMqttClient client, MqttProperties properties) {
+    public MqttPublisher mqttPublisher(IMqttClient client, MqttConnectionInitializer connectionInitializer,
+            MqttProperties properties) {
         return new MqttPublisher(client, properties.getDefaultQos());
     }
 
@@ -130,7 +188,8 @@ public class MqttAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public MqttMessageHandlerRegistrar mqttMessageHandlerRegistrar(MqttSubscriber subscriber,
-            List<MqttMessageHandler> handlers, MqttProperties properties) {
+            MqttConnectionInitializer connectionInitializer, List<MqttMessageHandler> handlers,
+            MqttProperties properties) {
         return new MqttMessageHandlerRegistrar(subscriber, handlers, properties.getDefaultQos());
     }
 

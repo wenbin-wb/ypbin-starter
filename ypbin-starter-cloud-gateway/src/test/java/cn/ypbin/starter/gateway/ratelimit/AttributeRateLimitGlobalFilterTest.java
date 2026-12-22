@@ -194,6 +194,8 @@ class AttributeRateLimitGlobalFilterTest {
         assertThat(body.get("success")).isEqualTo(false);
         assertThat((String) body.get("message")).contains("每 1 秒最多 1 次");
         verify(chain, never()).filter(any());
+        // QPS 超限后不得再递增日配额（防止 429 攻击耗尽合法日配额）
+        verify(redis, times(1)).execute(any(RedisScript.class), anyList(), any(Object[].class));
     }
 
     @Test

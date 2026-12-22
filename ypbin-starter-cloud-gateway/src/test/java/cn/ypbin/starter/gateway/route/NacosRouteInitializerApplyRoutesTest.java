@@ -294,6 +294,32 @@ class NacosRouteInitializerApplyRoutesTest {
     }
 
     @Test
+    @DisplayName("失败配置不覆写 lastValidConfig")
+    void failedApplyShouldKeepLastValidConfig() throws Exception {
+        String valid = routesJson("r1");
+        apply(valid);
+        assertThat(initializer.currentValidConfig()).isEqualTo(valid);
+        store.failOnSaveIds.add("r2");
+
+        apply(routesJson("r2"));
+
+        assertThat(initializer.currentValidConfig()).isEqualTo(valid);
+    }
+
+    @Test
+    @DisplayName("销毁时注销 Nacos 监听")
+    void destroyShouldRemoveListener() throws Exception {
+        when(configService.getConfig(anyString(), anyString(), anyLong())).thenReturn(routesJson("r1"));
+        initializer.run(mock(ApplicationArguments.class));
+        ArgumentCaptor<Listener> listenerCaptor = ArgumentCaptor.forClass(Listener.class);
+        verify(configService).addListener(eq(DATA_ID), eq(GROUP), listenerCaptor.capture());
+
+        initializer.destroy();
+
+        verify(configService).removeListener(eq(DATA_ID), eq(GROUP), eq(listenerCaptor.getValue()));
+    }
+
+    @Test
     @DisplayName("★ JSON 字面量 null：保留当前路由（与解析失败同策略）")
     void jsonNullKeepsCurrentRoutes() throws Exception {
         store.seed(route("r1"));

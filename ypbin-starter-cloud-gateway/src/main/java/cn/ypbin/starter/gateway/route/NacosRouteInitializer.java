@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.cloud.gateway.event.RefreshRoutesEvent;
@@ -54,7 +55,7 @@ import tools.jackson.databind.ObjectMapper;
  * @author wenbin
  * @since 2026-07-31
  */
-public class NacosRouteInitializer implements ApplicationRunner, ApplicationEventPublisherAware {
+public class NacosRouteInitializer implements ApplicationRunner, ApplicationEventPublisherAware, DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(NacosRouteInitializer.class);
 
@@ -78,6 +79,9 @@ public class NacosRouteInitializer implements ApplicationRunner, ApplicationEven
 
     @Nullable
     private volatile String lastValidConfig;
+
+    @Nullable
+    private volatile Listener registeredListener;
 
     public NacosRouteInitializer(
         ConfigService configService,
@@ -105,10 +109,14 @@ public class NacosRouteInitializer implements ApplicationRunner, ApplicationEven
         try {
             String config = configService.getConfig(dataId, group, timeoutMs);
             if (config != null && !config.isBlank()) {
-                applyRoutes(config);
-                lastValidConfig = config;
-                log.info("[ypbin-starter] Nacos dynamic routes loaded from {} (group={}), {} routes applied.",
-                    dataId, group, parseRoutes(config).map(List::size).orElse(0));
+                if (applyRoutes(config)) {
+                    lastValidConfig = config;
+                    log.info("[ypbin-starter] Nacos dynamic routes loaded from {} (group={}), {} routes applied.",
+                        dataId, group, parseRoutes(config).map(List::size).orElse(0));
+                } else {
+                    log.warn("[ypbin-starter] Nacos dynamic route config {} was not applied, keeping previous routes.",
+                        dataId);
+                }
             } else {
                 log.info("[ypbin-starter] Nacos config {} (group={}) is empty, keeping default routes.", dataId, group);
             }
@@ -121,15 +129,16 @@ public class NacosRouteInitializer implements ApplicationRunner, ApplicationEven
 
     private void registerListener(String dataId, String group) {
         try {
-            configService.addListener(dataId, group, new Listener() {
+            Listener listener = new Listener() {
                 @Override
                 public void receiveConfigInfo(String configInfo) {
                     if (configInfo == null || configInfo.isBlank()) {
                         log.warn("[ypbin-starter] Nacos route config {} cleared, keeping current routes.", dataId);
                         return;
                     }
-                    applyRoutes(configInfo);
-                    lastValidConfig = configInfo;
+                    if (applyRoutes(configInfo)) {
+                        lastValidConfig = configInfo;
+                    }
                 }
 
                 @Override
@@ -138,10 +147,27 @@ public class NacosRouteInitializer implements ApplicationRunner, ApplicationEven
                     // 返回 null 表示使用 Nacos 客户端默认线程池执行回调
                     return null;
                 }
-            });
+            };
+            configService.addListener(dataId, group, listener);
+            registeredListener = listener;
             log.debug("[ypbin-starter] Nacos config listener registered for {}.", dataId);
         } catch (Exception e) {
             log.warn("[ypbin-starter] Failed to register Nacos listener for {}.", dataId, e);
+        }
+    }
+
+    @Override
+    public void destroy() {
+        Listener listener = registeredListener;
+        registeredListener = null;
+        if (listener == null) {
+            return;
+        }
+        try {
+            configService.removeListener(properties.getDataId(), properties.getGroup(), listener);
+        } catch (Exception e) {
+            log.warn("[ypbin-starter] Failed to remove Nacos route listener: dataId={}, group={}",
+                properties.getDataId(), properties.getGroup(), e);
         }
     }
 
@@ -171,17 +197,17 @@ public class NacosRouteInitializer implements ApplicationRunner, ApplicationEven
      *
      * @param config Nacos 配置内容（JSON 路由数组）
      */
-    private synchronized void applyRoutes(String config) {
+    private synchronized boolean applyRoutes(String config) {
         Optional<List<RouteDefinition>> parsed = parseRoutes(config);
         if (parsed.isEmpty()) {
             log.error("[ypbin-starter] Nacos route config JSON parse failed, keeping current routes.");
-            return;
+            return false;
         }
         List<RouteDefinition> parsedRoutes = parsed.get();
         if (parsedRoutes.isEmpty()) {
             // 空列表不清空：与 blank/解析失败一致保留当前路由，仅告警（防误清全量路由）
             log.warn("[ypbin-starter] Nacos route config is an empty list, keeping current routes.");
-            return;
+            return false;
         }
         // id 为空的 RouteDefinition 必须在这里拦下：真实 InMemoryRouteDefinitionRepository.save 对
         // ObjectUtils.isEmpty(id) 会 Mono.error(IllegalArgumentException("id may not be empty"))，
@@ -200,7 +226,7 @@ public class NacosRouteInitializer implements ApplicationRunner, ApplicationEven
             // 全部条目的 id 都为空 ⇒ 过滤后没有任何有效新路由，按「空列表」既有语义处理：
             // 保留当前路由并告警，不发刷新事件（防止一份全空的配置把已有路由删空）
             log.warn("[ypbin-starter] Nacos route config 过滤空 id 后没有有效路由，保持当前路由不变。");
-            return;
+            return false;
         }
         Set<String> newRouteIds = newRoutes.stream()
             .map(RouteDefinition::getId)
@@ -239,6 +265,7 @@ public class NacosRouteInitializer implements ApplicationRunner, ApplicationEven
             }
             publisher.publishEvent(new RefreshRoutesEvent(this));
             log.info("[ypbin-starter] Nacos dynamic routes refreshed: {} routes.", newRoutes.size());
+            return true;
         } catch (Exception e) {
             // 增量应用的失败状态可如实描述：delete 只发生在全部 save 成功之后，故旧路由一条都不会被删除、
             // 内存中仍保留一套可用路由；新路由可能已部分写入（同 id 已覆盖）。不做"完全未生效"或
@@ -246,6 +273,7 @@ public class NacosRouteInitializer implements ApplicationRunner, ApplicationEven
             log.error("[ypbin-starter] Failed to apply Nacos routes incrementally: stopped before deleting stale "
                 + "routes, so old routes are kept (some new routes may already be saved/overwritten). "
                 + "Check route storage and Nacos config. routes={}", newRoutes.size(), e);
+            return false;
         }
     }
 

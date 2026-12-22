@@ -22,9 +22,12 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -166,6 +169,31 @@ class SseEmitterManagerTest {
         } finally {
             logger.detachAppender(appender);
             crossInstanceManager.destroy();
+        }
+    }
+
+    @Test
+    void connectAllInitialSendFailureShouldCancelHeartbeat() throws Exception {
+        AtomicInteger sends = new AtomicInteger();
+        SseEmitterManager failingManager = new SseEmitterManager(60_000L, 10L) {
+            @Override
+            SseEmitter newEmitter() {
+                return new SseEmitter(60_000L) {
+                    @Override
+                    public void send(SseEventBuilder builder) throws IOException {
+                        sends.incrementAndGet();
+                        throw new IOException("client gone");
+                    }
+                };
+            }
+        };
+        try {
+            failingManager.connectAll(Set.of("u1"));
+            Thread.sleep(200L);
+            assertThat(sends).as("初始帧发送失败后心跳应已取消，不再产生 ping 发送").hasValue(1);
+            assertThat(failingManager.isOnline("u1")).isFalse();
+        } finally {
+            failingManager.destroy();
         }
     }
 }

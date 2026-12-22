@@ -209,6 +209,8 @@ public class TrackFlusher implements AutoCloseable {
     }
 
     private void writeRemaining() {
+        // close() 的中断是停止信号，不是失败；写盘重试的 sleep 依赖当前线程未处于中断状态
+        Thread.interrupted();
         List<TrackEvent> remaining = new ArrayList<>(batchSize);
         while (true) {
             remaining.clear();

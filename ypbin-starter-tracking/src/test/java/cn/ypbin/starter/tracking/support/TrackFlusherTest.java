@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import cn.ypbin.starter.tracking.core.TrackEvent;
 import cn.ypbin.starter.tracking.core.TrackEventSink;
+import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -170,5 +171,37 @@ class TrackFlusherTest {
         flusher.close();
 
         assertThat(queue.isEmpty()).isTrue();
+    }
+
+    @Test
+    void writeRemainingShouldClearInterruptFlagBeforeFlush() throws Exception {
+        BoundedEventQueue queue = new BoundedEventQueue(4);
+        queue.offer(event("evt-1"));
+        AtomicInteger attempts = new AtomicInteger();
+        List<TrackEvent> written = new CopyOnWriteArrayList<>();
+        TrackEventSink sink = events -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new IllegalStateException("首次写入失败（测试注入）");
+            }
+            try {
+                Thread.sleep(10L);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("sink 被中断", ex);
+            }
+            written.addAll(events);
+        };
+        TrackFlusher flusher = new TrackFlusher(queue, sink, counters, 4, 60_000L, 20L);
+        try {
+            Thread.currentThread().interrupt();
+            Method writeRemaining = TrackFlusher.class.getDeclaredMethod("writeRemaining");
+            writeRemaining.setAccessible(true);
+            writeRemaining.invoke(flusher);
+
+            assertThat(written).as("写盘重试不得被停机中断标志打断").hasSize(1);
+        } finally {
+            Thread.interrupted();
+            flusher.close();
+        }
     }
 }

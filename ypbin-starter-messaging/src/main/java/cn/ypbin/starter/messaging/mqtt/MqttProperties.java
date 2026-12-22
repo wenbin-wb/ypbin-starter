@@ -49,6 +49,9 @@ public class MqttProperties {
     /** 连接超时（秒） */
     private int connectionTimeout = 10;
 
+    /** 连接/断开等待超时（秒），默认 30；Paho 默认 -1 会无限阻塞 */
+    private int timeToWait = 30;
+
     /** 心跳间隔（秒） */
     private int keepAliveInterval = 60;
 
@@ -119,6 +122,14 @@ public class MqttProperties {
 
     public void setConnectionTimeout(int connectionTimeout) {
         this.connectionTimeout = connectionTimeout;
+    }
+
+    public int getTimeToWait() {
+        return timeToWait;
+    }
+
+    public void setTimeToWait(int timeToWait) {
+        this.timeToWait = timeToWait;
     }
 
     public int getKeepAliveInterval() {

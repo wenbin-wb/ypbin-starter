@@ -18,6 +18,7 @@ package cn.ypbin.starter.apicrypto.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import cn.ypbin.starter.core.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -83,13 +84,22 @@ class AesApiCryptoProviderTest {
 
         // 错误密钥必须暴露异常，而非返回错误明文或 null（不静默降级）
         assertThatThrownBy(() -> otherKey.decrypt(cipher))
-            .isInstanceOf(IllegalStateException.class)
+            .isInstanceOf(BusinessException.class)
             .hasMessageContaining("解密失败");
     }
 
     @Test
     void decrypt_withMalformedCipher_shouldThrow() {
         assertThatThrownBy(() -> provider.decrypt("not-a-valid-base64-cipher!!!"))
-            .isInstanceOf(IllegalStateException.class);
+            .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void decrypt_withTooShortCipher_shouldThrowBadRequestNotArrayIndexOutOfBounds() {
+        String shortCipher = java.util.Base64.getEncoder().encodeToString(new byte[10]);
+
+        assertThatThrownBy(() -> provider.decrypt(shortCipher))
+            .isInstanceOf(BusinessException.class)
+            .hasMessageContaining("密文长度非法");
     }
 }

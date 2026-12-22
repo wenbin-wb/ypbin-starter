@@ -65,6 +65,13 @@
   改为 `Flux.using` 把客户端生命周期绑定到订阅。向量库 `delete` 未触发落盘（重启后文档复活）、
   `destroy()` 未关闭内部 embedding HTTP 客户端；落盘协调器 `flush()` 不等待进行中的写盘、`close()` 用
   `shutdownNow()` 中断写盘导致停机丢数据。补齐落盘与优雅关停（`shutdown` + `awaitTermination` 兜底）。
+- 资源与边界防御（#250，P2）：`StorageRouter` 实现 `DisposableBean` 关闭全部策略连接池，`FileSizeValidator`
+  对声明大小已知的流也包 `BoundedInputStream`（防伪造 Content-Length 绕过）；MQTT 延迟到回调挂好后连接、
+  设置 `timeToWait`（新增 `ypbin.mqtt.time-to-wait`，默认 30s）并在连接失败时关闭客户端释放 `.lck`；
+  `SseEmitterManager.connectAll` 初始帧失败时取消心跳；`NacosRouteInitializer` 保存监听器并在销毁时移除、
+  `applyRoutes` 失败不覆写 `lastValidConfig`；限流 QPS 超限时不再递增日配额；`ApiDecryptRequestAdvice`
+  空白体返回新空流，`AesApiCryptoProvider` 校验最短密文长度并将非法请求密文转为 400 业务异常；
+  `TrackFlusher.writeRemaining` 先清除停机中断标志再刷盘。
 
 **安全与登录**
 
