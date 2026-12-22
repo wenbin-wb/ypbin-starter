@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T06:04:00.036Z",
+  "generatedAt": "2026-12-22T08:52:25.685Z",
   "sourceRoot": "ypbin-starter",
   "methodology": [
     "扫描各模块 target/classes/META-INF/spring-configuration-metadata.json（spring-boot-configuration-processor 产物）",
@@ -13,9 +13,9 @@
   "summary": {
     "moduleCount": 41,
     "modulesWithConfigCount": 31,
-    "customPropertyCount": 421,
+    "customPropertyCount": 426,
     "standardHostPropertyCount": 40,
-    "totalEntryCount": 461,
+    "totalEntryCount": 466,
     "modulesWithoutMetadata": 11
   },
   "prefixIndex": [
@@ -3522,7 +3522,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2308
+              "line": 2363
             }
           ],
           "default": null,
@@ -3532,7 +3532,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2308
+              "line": 2363
             }
           ]
         }
@@ -4614,7 +4614,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2215
+              "line": 2270
             }
           ],
           "default": null,
@@ -4624,7 +4624,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2215
+              "line": 2270
             }
           ]
         },
@@ -4644,7 +4644,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2215
+              "line": 2270
             }
           ],
           "default": null,
@@ -4654,7 +4654,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2215
+              "line": 2270
             }
           ]
         },
@@ -4956,7 +4956,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2404
+              "line": 2459
             }
           ],
           "default": null,
@@ -4966,7 +4966,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2404
+              "line": 2459
             }
           ]
         },
@@ -4988,7 +4988,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2404
+              "line": 2459
             }
           ],
           "default": null,
@@ -5000,7 +5000,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2404
+              "line": 2459
             }
           ]
         },
@@ -5020,7 +5020,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2404
+              "line": 2459
             }
           ],
           "default": null,
@@ -5030,7 +5030,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2404
+              "line": 2459
             }
           ]
         }
@@ -5120,7 +5120,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2458
+              "line": 2513
             }
           ],
           "default": null,
@@ -5130,7 +5130,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2458
+              "line": 2513
             }
           ]
         },
@@ -5150,7 +5150,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2458
+              "line": 2513
             }
           ],
           "default": null,
@@ -5160,7 +5160,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2458
+              "line": 2513
             }
           ]
         }
@@ -6267,7 +6267,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 160
+              "line": 215
             }
           ],
           "default": null,
@@ -6277,7 +6277,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 160
+              "line": 215
             }
           ]
         }
@@ -6568,7 +6568,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2004
+              "line": 2059
             }
           ],
           "default": "messages",
@@ -6578,7 +6578,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 2004
+              "line": 2059
             }
           ]
         }
@@ -9132,7 +9132,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 1702
+              "line": 1757
             }
           ],
           "default": null,
@@ -9142,7 +9142,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 1702
+              "line": 1757
             }
           ]
         }
@@ -10876,7 +10876,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 412
+              "line": 467
             }
           ],
           "default": 2592000,
@@ -10886,7 +10886,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 412
+              "line": 467
             }
           ]
         },
@@ -10906,7 +10906,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 412
+              "line": 467
             }
           ],
           "default": 1800,
@@ -10916,7 +10916,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 412
+              "line": 467
             }
           ]
         },
@@ -10936,7 +10936,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 412
+              "line": 467
             }
           ],
           "default": true,
@@ -10946,7 +10946,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 412
+              "line": 467
             }
           ]
         }
@@ -12569,7 +12569,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 847
+              "line": 902
             }
           ],
           "default": null,
@@ -12579,7 +12579,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 847
+              "line": 902
             }
           ]
         },
@@ -12599,7 +12599,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 847
+              "line": 902
             }
           ],
           "default": null,
@@ -12609,7 +12609,7 @@
             {
               "kind": "spring-standard-or-third-party",
               "path": "docs/MODULES.md",
-              "line": 847
+              "line": 902
             }
           ]
         }
@@ -13673,7 +13673,7 @@
             {
               "kind": "conditional-on-property",
               "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/WebAutoConfiguration.java",
-              "line": 95
+              "line": 104
             }
           ],
           "default": "true",
@@ -13685,7 +13685,7 @@
             {
               "kind": "conditional-on-property",
               "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/WebAutoConfiguration.java",
-              "line": 95
+              "line": 104
             }
           ],
           "group": "ypbin.web",
@@ -13978,6 +13978,166 @@
               "kind": "java-property",
               "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/RepeatableReadProperties.java",
               "line": 36
+            }
+          ],
+          "group": "ypbin.web",
+          "deprecation": null
+        },
+        {
+          "module": "ypbin-starter-web",
+          "key": "ypbin.web.request-id.enabled",
+          "type": "java.lang.Boolean",
+          "defaultDefined": true,
+          "defaultValue": true,
+          "required": false,
+          "requiredWhen": null,
+          "description": "是否启用请求 ID 与 MDC 关联，默认开启",
+          "allowedValues": [],
+          "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/RequestIdMdcProperties.java",
+              "line": 32
+            }
+          ],
+          "default": true,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/RequestIdMdcProperties.java",
+              "line": 32
+            }
+          ],
+          "group": "ypbin.web",
+          "deprecation": null
+        },
+        {
+          "module": "ypbin-starter-web",
+          "key": "ypbin.web.request-id.header-name",
+          "type": "java.lang.String",
+          "defaultDefined": true,
+          "defaultValue": "X-Request-Id",
+          "required": false,
+          "requiredWhen": null,
+          "description": "请求头名称，默认 X-Request-Id",
+          "allowedValues": [],
+          "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/RequestIdMdcProperties.java",
+              "line": 35
+            }
+          ],
+          "default": "X-Request-Id",
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/RequestIdMdcProperties.java",
+              "line": 35
+            }
+          ],
+          "group": "ypbin.web",
+          "deprecation": null
+        },
+        {
+          "module": "ypbin-starter-web",
+          "key": "ypbin.web.request-id.mdc-key",
+          "type": "java.lang.String",
+          "defaultDefined": true,
+          "defaultValue": "requestId",
+          "required": false,
+          "requiredWhen": null,
+          "description": "写入 MDC 的键名，默认 requestId",
+          "allowedValues": [],
+          "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/RequestIdMdcProperties.java",
+              "line": 38
+            }
+          ],
+          "default": "requestId",
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/RequestIdMdcProperties.java",
+              "line": 38
+            }
+          ],
+          "group": "ypbin.web",
+          "deprecation": null
+        },
+        {
+          "module": "ypbin-starter-web",
+          "key": "ypbin.web.security-headers.enabled",
+          "type": "java.lang.Boolean",
+          "defaultDefined": true,
+          "defaultValue": true,
+          "required": false,
+          "requiredWhen": null,
+          "description": "是否启用安全响应头过滤器，默认开启",
+          "allowedValues": [],
+          "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/SecurityHeadersProperties.java",
+              "line": 70
+            }
+          ],
+          "default": true,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/SecurityHeadersProperties.java",
+              "line": 70
+            }
+          ],
+          "group": "ypbin.web",
+          "deprecation": null
+        },
+        {
+          "module": "ypbin-starter-web",
+          "key": "ypbin.web.security-headers.headers",
+          "type": "java.util.Map<java.lang.String,java.lang.String>",
+          "defaultDefined": false,
+          "defaultValue": null,
+          "required": false,
+          "requiredWhen": null,
+          "description": "头名 → 头值；值为空字符串表示不注入该头",
+          "allowedValues": [],
+          "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/SecurityHeadersProperties.java",
+              "line": 73
+            }
+          ],
+          "default": null,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/SecurityHeadersProperties.java",
+              "line": 73
             }
           ],
           "group": "ypbin.web",

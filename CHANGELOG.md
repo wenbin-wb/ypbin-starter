@@ -11,6 +11,27 @@
 
 > 下一开发版 `4.6.0-SNAPSHOT`（向后兼容的新增与修复；破坏性变更须留到下个主版本）。
 
+### 新增
+
+**Web 层（#256）**
+
+- **请求链路 ID 与 MDC 关联**（web）：新增 `RequestIdMdcFilter`，默认开启（`ypbin.web.request-id.enabled`）。
+  从 `X-Request-Id`（可配 `header-name`）读取链路 ID，经 `RequestIdUtils` 校验长度与字符集后写入
+  `MDC`（可配 `mdc-key`，默认 `requestId`）并回写响应头；请求结束在 `finally` 中清理（进入前已有同键值则恢复原值），
+  避免线程池复用串号。与 `cloud-observability` 的同名能力按 Bean 名互斥（`@ConditionalOnMissingBean`），
+  两者同时在场时由 L3 模块接管，不重复注册。
+- **HTTP 安全响应头**（web）：新增 `SecurityHeadersFilter`，默认开启（`ypbin.web.security-headers.enabled`），
+  默认注入 `X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、
+  `Referrer-Policy: strict-origin-when-cross-origin`；各头值经 `headers` 映射覆盖，**空字符串表示不注入该头**。
+  顺序低于安全过滤器与 XSS 清洗，仍早于 MVC，错误响应同样带安全头。
+
+**核心（#256）**
+
+- **`BeanDiffUtils`**（core，`cn.ypbin.starter.core.util`）：`diff(old, new)` / `diff(old, new, ignoreFields)`
+  返回变化的顶层字段清单（`FieldDiff` record：`fieldName`/`oldValue`/`newValue`），只比顶层字段不递归、
+  含父类字段、数组按内容比较、结果不可变。字段标注 `@Sensitive`（json）或字段名命中
+  `SensitiveFieldNames`（log）时值替换为 `***`；两个判据均按可选依赖处理，模块缺席时不参与判定。
+
 ## [4.5.0] - 2026-12-22
 
 > 次版本升级（`4.4.0` → `4.5.0`），向后兼容：收口 #181–#251 的审查修复与安全加固，
