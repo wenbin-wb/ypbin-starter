@@ -17,8 +17,10 @@ package cn.ypbin.starter.core.tree;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -165,10 +167,22 @@ public final class TreeUtils {
      * 自底向上裁剪：命中节点自身或其子孙命中即保留（祖先链随之保留）。
      */
     private static <T extends TreeNode<T, ID>, ID> List<T> prune(List<T> candidates, Predicate<T> predicate) {
+        return prune(candidates, predicate, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    /**
+     * 自底向上裁剪（带环防护）：已访问的节点实例直接跳过，避免递归遇环 {@link StackOverflowError}。
+     */
+    private static <T extends TreeNode<T, ID>, ID> List<T> prune(List<T> candidates, Predicate<T> predicate,
+            Set<T> visited) {
         List<T> kept = new ArrayList<>();
         for (T node : candidates) {
+            if (node == null || !visited.add(node)) {
+                continue;
+            }
             List<T> children = node.getChildren();
-            List<T> keptChildren = (children == null || children.isEmpty()) ? List.of() : prune(children, predicate);
+            List<T> keptChildren = (children == null || children.isEmpty())
+                ? List.of() : prune(children, predicate, visited);
             if (predicate.test(node) || !keptChildren.isEmpty()) {
                 node.setChildren(new ArrayList<>(keptChildren));
                 kept.add(node);
@@ -191,12 +205,17 @@ public final class TreeUtils {
             return result;
         }
         Deque<T> stack = new ArrayDeque<>();
+        // 环防护：按实例去重，成环数据只输出首次访问到的节点，不会无限循环
+        Set<T> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         // 逆序入栈保证先序输出
         for (int i = roots.size() - 1; i >= 0; i--) {
             stack.push(roots.get(i));
         }
         while (!stack.isEmpty()) {
             T node = stack.pop();
+            if (node == null || !visited.add(node)) {
+                continue;
+            }
             result.add(node);
             List<T> children = node.getChildren();
             if (children != null) {

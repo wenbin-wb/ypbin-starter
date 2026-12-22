@@ -19,8 +19,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,7 +35,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.scheduling.support.CronExpression;
+import org.springframework.scheduling.Trigger;
 import org.springframework.scheduling.support.CronTrigger;
 import org.springframework.scheduling.support.PeriodicTrigger;
 
@@ -250,15 +248,30 @@ public class JobManager {
 
     private Scheduled createCandidate(JobDefinition definition) {
         Object activationToken = new Object();
-        // 计划时刻序列随定义创建：重新注册（改 cron）即换新序列，不会复用旧表达式的进度
-        Supplier<Instant> triggerTimes = triggerTimes(definition);
-        // 调度线程只负责判断激活态和提交，不执行任何阻塞操作
-        Runnable task = () -> {
-            if (isActive(definition.getId(), activationToken)) {
-                submit(definition, false, triggerTimes.get());
-            }
-        };
-        ScheduledFuture<?> future = schedule(definition, task);
+        String cron = definition.getCron();
+        Runnable task;
+        ScheduledFuture<?> future;
+        if (cron != null && !cron.isBlank()) {
+            // 记录 CronTrigger 实际计算出的计划触发时刻（与调度器同源，且使用与 clock 一致的时区），
+            // 不再按注册时刻维护独立游标：否则跨秒/调度延迟/跨时区会让锁键时间片永久漂移
+            AtomicReference<Instant> plannedTriggerTime = new AtomicReference<>();
+            task = () -> {
+                if (isActive(definition.getId(), activationToken)) {
+                    Instant triggerTime = plannedTriggerTime.get();
+                    submit(definition, false, triggerTime != null ? triggerTime : clock.instant());
+                }
+            };
+            future = scheduleCron(cron, task, plannedTriggerTime);
+        } else {
+            // 固定频率：按 epochSecond / fixedRateSeconds 分桶，同频率下相邻两次触发必落不同桶
+            Supplier<Instant> triggerTimes = triggerTimes(definition);
+            task = () -> {
+                if (isActive(definition.getId(), activationToken)) {
+                    submit(definition, false, triggerTimes.get());
+                }
+            };
+            future = schedule(definition, task);
+        }
         if (future == null) {
             throw new IllegalStateException("任务调度器未返回调度句柄：" + definition.getId());
         }
@@ -266,45 +279,20 @@ public class JobManager {
     }
 
     /**
-     * 构造「本次计划触发时刻」的序列（各节点同一定义应得到相同取值，用作分布式锁时间片）。
+     * 构造固定频率任务「本次计划触发时刻」的序列（各节点同一定义应得到相同取值，用作分布式锁时间片）。
      *
-     * <p>cron：按 {@link CronExpression} 从注册时刻起顺序推进，节点间序列完全一致；固定频率：按
-     * {@code epochSecond / fixedRateSeconds} 分桶，同一频率下相邻两次触发必落不同桶。</p>
+     * <p>按 {@code epochSecond / fixedRateSeconds} 分桶，同一频率下相邻两次触发必落不同桶。</p>
      *
      * @param definition 任务定义
-     * @return 每次调用返回下一次计划触发时刻（整秒）
+     * @return 每次调用返回当前时间所在分桶的计划触发时刻（整秒）
      */
     Supplier<Instant> triggerTimes(JobDefinition definition) {
-        String cron = definition.getCron();
-        if (cron != null && !cron.isBlank()) {
-            CronExpression expression = CronExpression.parse(cron);
-            ZoneId zone = clock.getZone();
-            AtomicReference<Instant> next = new AtomicReference<>(nextCronTime(expression, clock.instant(), zone));
-            return () -> {
-                // 调度线程串行触发，无需加锁；表达式走到尽头（无后续时刻）时保留当前值
-                Instant current = Objects.requireNonNull(next.get());
-                next.set(nextCronTime(expression, current, zone));
-                return current;
-            };
-        }
         Long fixedRateSeconds = definition.getFixedRateSeconds();
         long period = fixedRateSeconds == null || fixedRateSeconds <= 0 ? 1L : fixedRateSeconds;
         return () -> {
             long epochSecond = clock.instant().getEpochSecond();
             return Instant.ofEpochSecond(Math.floorDiv(epochSecond, period) * period);
         };
-    }
-
-    /**
-     * cron 的下一次计划触发时刻。
-     *
-     * <p>{@link CronExpression#next} 需要带时区的日历类型（{@code Instant} 不支持星期/月等字段），
-     * 故先按 {@link Clock#getZone()} 转成 {@link ZonedDateTime} 再求值——与 {@code CronTrigger}
-     * 默认按系统时区排期同口径。表达式无后续时刻时返回入参（任务已走到尽头）。</p>
-     */
-    private static Instant nextCronTime(CronExpression expression, Instant after, ZoneId zone) {
-        ZonedDateTime next = expression.next(after.atZone(zone));
-        return next == null ? after : next.toInstant();
     }
 
     /**
@@ -330,11 +318,6 @@ public class JobManager {
 
     @Nullable
     private ScheduledFuture<?> schedule(JobDefinition definition, Runnable task) {
-        // 用局部变量 + 显式判空（而非 isCronTrigger()）：静态分析无法从 isCronTrigger() 反推 cron 非空
-        String cron = definition.getCron();
-        if (cron != null && !cron.isBlank()) {
-            return taskScheduler.schedule(task, new CronTrigger(cron));
-        }
         Long fixedRateSeconds = definition.getFixedRateSeconds();
         if (fixedRateSeconds == null || fixedRateSeconds <= 0) {
             // 不静默兜底：既不是 cron 触发、又没有合法固定间隔，属任务定义错误，显式失败
@@ -344,6 +327,18 @@ public class JobManager {
         PeriodicTrigger trigger = new PeriodicTrigger(Duration.ofSeconds(fixedRateSeconds));
         trigger.setFixedRate(true);
         return taskScheduler.schedule(task, trigger);
+    }
+
+    @Nullable
+    private ScheduledFuture<?> scheduleCron(String cron, Runnable task,
+            AtomicReference<Instant> plannedTriggerTime) {
+        CronTrigger cronTrigger = new CronTrigger(cron, clock.getZone());
+        Trigger recordingTrigger = triggerContext -> {
+            Instant next = cronTrigger.nextExecution(triggerContext);
+            plannedTriggerTime.set(next);
+            return next;
+        };
+        return taskScheduler.schedule(task, recordingTrigger);
     }
 
     private boolean isActive(Long jobId, Object activationToken) {

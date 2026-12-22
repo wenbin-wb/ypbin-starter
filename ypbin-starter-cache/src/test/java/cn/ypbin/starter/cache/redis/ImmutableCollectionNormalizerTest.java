@@ -108,6 +108,27 @@ class ImmutableCollectionNormalizerTest {
     }
 
     @Test
+    void dequeShouldBecomeArrayListPreservingDuplicatesAndOrder() {
+        java.util.Deque<String> deque = new java.util.ArrayDeque<>(List.of("b", "a", "b"));
+
+        Object normalized = ImmutableCollectionNormalizer.normalize(deque);
+
+        assertThat(normalized).isInstanceOf(ArrayList.class);
+        assertThat((List<Object>) normalized).containsExactly("b", "a", "b");
+    }
+
+    @Test
+    void selfReferencingQueueShouldNotLoopForever() {
+        java.util.Deque<Object> selfReferencing = new java.util.ArrayDeque<>();
+        selfReferencing.add(selfReferencing);
+
+        Object normalized = ImmutableCollectionNormalizer.normalize(selfReferencing);
+
+        assertThat(normalized).isInstanceOf(ArrayList.class);
+        assertThat((List<Object>) normalized).hasSize(1);
+    }
+
+    @Test
     void selfReferencingCollectionShouldNotLoopForever() {
         List<Object> selfReferencing = new ArrayList<>();
         selfReferencing.add(selfReferencing);
