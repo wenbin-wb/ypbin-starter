@@ -21,6 +21,8 @@ import cn.ypbin.starter.core.blocklist.BlocklistStore;
 import cn.ypbin.starter.core.blocklist.ClientIpResolver;
 import cn.ypbin.starter.web.blocklist.AccessBlocklistFilter;
 import cn.ypbin.starter.web.enums.BaseEnumConverterFactory;
+import cn.ypbin.starter.web.filter.RequestIdMdcFilter;
+import cn.ypbin.starter.web.filter.SecurityHeadersFilter;
 import cn.ypbin.starter.web.handler.GlobalExceptionHandler;
 import cn.ypbin.starter.web.request.RepeatableReadRequestFilter;
 import cn.ypbin.starter.web.xss.XssFilter;
@@ -48,19 +50,26 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * Web 层自动配置。
  *
- * <p>装配全局异常处理器与可选的 CORS 过滤器。仅在 Servlet Web 环境生效，
+ * <p>装配全局异常处理器、请求链路 ID（X-Request-Id + MDC）过滤器、安全响应头过滤器与可选的
+ * CORS / XSS / 黑名单过滤器。仅在 Servlet Web 环境生效，
  * 所有 Bean 均以 {@link ConditionalOnMissingBean} 声明，允许业务方覆盖。</p>
+ *
+ * <p>本类排在 {@code ObservabilityAutoConfiguration}（L3 微服务可观测性）之后：
+ * 该模块也注册请求 ID MDC 过滤器，且本模块不得依赖 L3。用 {@code afterName} 按类名排序，
+ * 使它的 Bean 定义先于本类求值，{@code @ConditionalOnMissingBean} 才能真正让位。</p>
  *
  * @author wenbin
  * @since 2026-07-30
  */
-@AutoConfiguration
+@AutoConfiguration(afterName = "cn.ypbin.starter.observability.autoconfigure.ObservabilityAutoConfiguration")
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @EnableConfigurationProperties({
     CorsProperties.class,
     RepeatableReadProperties.class,
     XssProperties.class,
-    BlocklistProperties.class
+    BlocklistProperties.class,
+    RequestIdMdcProperties.class,
+    SecurityHeadersProperties.class
 })
 public class WebAutoConfiguration {
 
@@ -168,6 +177,62 @@ public class WebAutoConfiguration {
         source.registerCorsConfiguration("/**", config);
         log.debug("[ypbin-starter] CORS filter enabled.");
         return new CorsFilter(source);
+    }
+
+    /**
+     * 请求链路 ID 与 MDC 关联过滤器，仅在 {@code ypbin.web.request-id.enabled=true}（默认）时装配。
+     *
+     * <p>顺序取 {@link Ordered#HIGHEST_PRECEDENCE}：链路 ID 必须尽早写入 MDC，否则过滤器链上游
+     * 的日志（含 XSS、黑名单、访问日志等）拿不到该 ID。</p>
+     *
+     * <p><b>让位规则</b>（web 是 L1，不得依赖 L3 的 cloud-observability，只能按 Bean 名协调）：
+     * 同名 {@code requestIdMdcFilter} 存在即退让；由于 cloud-observability 现有的注册 Bean 名是
+     * {@code requestIdMdcFilterRegistration}，这里一并纳入让位名单——否则两边会各注册一个过滤器，
+     * 同一请求被重复写/清 MDC，链路 ID 在并发复用线程上会互相踩。</p>
+     *
+     * @param properties 请求 ID 配置
+     * @return 过滤器注册
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = {"requestIdMdcFilter", "requestIdMdcFilterRegistration"})
+    @ConditionalOnProperty(prefix = RequestIdMdcProperties.PREFIX, name = "enabled", havingValue = "true",
+        matchIfMissing = true)
+    public FilterRegistrationBean<RequestIdMdcFilter> requestIdMdcFilter(
+        RequestIdMdcProperties properties) {
+        FilterRegistrationBean<RequestIdMdcFilter> registration = new FilterRegistrationBean<>();
+        registration.setFilter(new RequestIdMdcFilter(properties.getHeaderName(), properties.getMdcKey()));
+        registration.addUrlPatterns("/*");
+        registration.setDispatcherTypes(DispatcherType.REQUEST);
+        registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
+        registration.setName("ypbinRequestIdMdcFilter");
+        log.debug("[ypbin-starter] request-id MDC filter enabled, header={}, mdc-key={}.",
+            properties.getHeaderName(), properties.getMdcKey());
+        return registration;
+    }
+
+    /**
+     * 安全响应头过滤器，仅在 {@code ypbin.web.security-headers.enabled=true}（默认）时装配。
+     *
+     * <p>顺序取 {@link SecurityHeadersFilter#ORDER}：低于本仓的安全过滤器与 XSS 清洗
+     * （即「更晚执行」），但仍远早于 MVC——取值理由见该常量说明。</p>
+     *
+     * @param properties 安全响应头配置
+     * @return 过滤器注册
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "securityHeadersFilterRegistration")
+    @ConditionalOnProperty(prefix = SecurityHeadersProperties.PREFIX, name = "enabled", havingValue = "true",
+        matchIfMissing = true)
+    public FilterRegistrationBean<SecurityHeadersFilter> securityHeadersFilterRegistration(
+        SecurityHeadersProperties properties) {
+        FilterRegistrationBean<SecurityHeadersFilter> registration = new FilterRegistrationBean<>();
+        registration.setFilter(new SecurityHeadersFilter(properties.getHeaders()));
+        registration.addUrlPatterns("/*");
+        registration.setDispatcherTypes(DispatcherType.REQUEST);
+        registration.setOrder(SecurityHeadersFilter.ORDER);
+        registration.setName("ypbinSecurityHeadersFilter");
+        log.debug("[ypbin-starter] security headers filter enabled, headers={}.", properties.getHeaders().keySet());
+        return registration;
     }
 
     /**

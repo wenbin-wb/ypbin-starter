@@ -73,10 +73,14 @@ public final class RequestIdUtils {
     /**
      * 返回可信链路 ID，缺失或不合法时生成新值。
      *
-     * @param candidate 客户端传入的链路 ID
+     * <p>参数声明为 {@code @Nullable} 是刻意的：调用方拿到的通常是
+     * {@code request.getHeader(...)} 的结果，缺失头就是 {@code null}。
+     * 「客户端没带」是本方法的正常输入，不该由每个调用点各自判空。</p>
+     *
+     * @param candidate 客户端传入的链路 ID，可为 {@code null}
      * @return 可信链路 ID
      */
-    public static String sanitizeOrGenerate(String candidate) {
+    public static String sanitizeOrGenerate(@Nullable String candidate) {
         String sanitized = sanitize(candidate);
         return sanitized != null ? sanitized : generate();
     }

@@ -15,6 +15,24 @@ ypbin-starter 各模块的详细用法。返回 [项目首页](../README.md) 查
 - `BaseEnum<V>`：通用枚举契约（value + description）。
 - `SpringUtils`：静态获取 Bean / 发布事件 / 读配置。
 - `ContextPropagator` + `ContextAwareTaskDecorator`：异步上下文透传（见下）。
+- `BeanDiffUtils`：Bean 字段级差异（改前改后留痕），见下。
+
+**Bean 字段差异** `BeanDiffUtils`（issue #256）：对比同类型两个实例，返回「值变了」的顶层字段清单，
+适合更新接口的操作日志/审计留痕。只比顶层字段（嵌套对象按 `equals` 判整体，不递归）、包含父类字段、
+数组按内容比较、结果不可变：
+
+```java
+List<BeanDiffUtils.FieldDiff> diffs = BeanDiffUtils.diff(oldObj, newObj);
+// [FieldDiff[fieldName=phone, oldValue=138****8000, newValue=139****1111]]
+
+// 忽略不关心的字段（如自动维护的 updateTime）
+List<BeanDiffUtils.FieldDiff> meaningful = BeanDiffUtils.diff(oldObj, newObj, Set.of("updateTime"));
+```
+
+**敏感值掩码**：字段标注 `@Sensitive`（json 模块）或字段名命中 `SensitiveFieldNames`（log 模块）时，
+值一律替换为 `***`，避免把明文口令/token 写进日志或审计表。两个判据都**按可选依赖处理**——
+宿主只引入 core 而不引入 json/log 时，对应判据不生效（此时敏感字段会以明文出现在差异里，
+需要掩码请引入对应模块或自行过滤）。
 
 **异步上下文透传**：把主线程的租户、用户、MDC 等上下文带入 `@Async` 子线程。将 core 提供的
 `TaskDecorator` 设置到你的线程池即可：
@@ -144,6 +162,43 @@ ypbin:
 ```
 
 XSS 过滤开启后自动清洗请求参数中的脚本注入（`<script>`、`javascript:`、`on事件` 等），转义而非删除正常内容。
+
+**请求链路 ID（X-Request-Id + MDC）**：默认开启。从请求头读取链路 ID，缺失或不合法（超长、含 CR/LF
+等控制字符，防日志注入）时生成新值；写入 SLF4J MDC，并把最终值回写响应头，便于客户端/网关串联调用链。
+请求结束在 `finally` 中清理 MDC（进入前已有同键值则恢复原值），避免线程池复用串号：
+
+```yaml
+ypbin:
+  web:
+    request-id:
+      enabled: true            # 默认开启
+      header-name: X-Request-Id # 请求头与响应头名
+      mdc-key: requestId        # 写入 MDC 的键，日志 pattern 用 %X{requestId} 引用
+```
+
+日志 pattern 里加 `%X{requestId}` 即可让同一请求的所有日志行带上链路 ID。与
+`ypbin-starter-cloud-observability` 二选一：两者都注册同名能力时由 cloud-observability 接管
+（本模块按 Bean 名 `requestIdMdcFilter` / `requestIdMdcFilterRegistration` 让位，不会重复注册）。
+
+**HTTP 安全响应头**：默认开启，注入三条低风险基础头——`X-Content-Type-Options: nosniff`（禁内容嗅探）、
+`X-Frame-Options: SAMEORIGIN`（防点击劫持，同源嵌入仍可用）、`Referrer-Policy:
+strict-origin-when-cross-origin`（跨源只带 origin，防 URL 参数经 Referer 泄露）。各头值可覆盖，
+**配成空字符串表示不注入该头**：
+
+```yaml
+ypbin:
+  web:
+    security-headers:
+      enabled: true
+      headers:
+        X-Frame-Options: DENY                             # 覆盖默认值
+        Referrer-Policy: ""                                # 置空 = 不注入该头
+        Content-Security-Policy: "default-src 'self'"      # 追加自定义头
+```
+
+过滤器顺序排在安全过滤器与 XSS 清洗之后（先跑安全判定），但仍早于 MVC，异常处理器写出的错误响应
+同样带安全头；业务若对单个响应显式设置同名头，以业务为准。CSP、HSTS 与部署强相关（HSTS 需全站
+HTTPS 且不可轻易回退），**不默认注入**，按需自行追加。
 
 **可重复读请求**：Servlet 请求体默认只能读一次。开启后以最高优先级包装请求，缓存 body 供签名校验、日志、Controller 等多方重复读取，解决"body 被上游读走后下游读空"。签名模块依赖它：
 
