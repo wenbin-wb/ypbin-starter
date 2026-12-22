@@ -16,14 +16,18 @@
 package cn.ypbin.starter.datapermission;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.ypbin.starter.core.exception.BusinessException;
 import cn.ypbin.starter.datapermission.annotation.DataPermission;
 import cn.ypbin.starter.datapermission.aspect.DataPermissionAspect;
 import cn.ypbin.starter.datapermission.core.DataPermissionContext;
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.junit.jupiter.api.Test;
@@ -112,5 +116,75 @@ class DataPermissionAspectTest {
         assertThat(DataPermissionContext.isActive()).isTrue();
         DataPermissionContext.exit();
         assertThat(DataPermissionContext.isActive()).isFalse();
+    }
+
+    /** 接口类级注解为默认，接口方法级 ignore=true 必须能覆盖（此前接口类级先命中导致覆盖失效）。 */
+    @DataPermission
+    interface IgnoreOverrideApi {
+        @DataPermission(ignore = true)
+        String ignoredMethod();
+    }
+
+    static class IgnoreOverrideImpl implements IgnoreOverrideApi {
+        @Override
+        public String ignoredMethod() {
+            return "ignored";
+        }
+    }
+
+    @Test
+    void interfaceMethodAnnotationShouldOverrideInterfaceClassAnnotation() throws Exception {
+        Method method = IgnoreOverrideApi.class.getMethod("ignoredMethod");
+
+        DataPermission annotation = DataPermissionAspect.resolveAnnotation(method, IgnoreOverrideImpl.class);
+
+        assertThat(annotation).isNotNull();
+        assertThat(annotation.ignore()).isTrue();
+    }
+
+    @Test
+    void ignoredShouldSuspendActiveContextAndRestore() throws Throwable {
+        DataPermissionAspect aspect = new DataPermissionAspect();
+        ProceedingJoinPoint point = mock(ProceedingJoinPoint.class);
+        MethodSignature signature = mock(MethodSignature.class);
+        when(point.getSignature()).thenReturn(signature);
+        when(signature.getMethod()).thenReturn(DemoService.class.getMethod("ignored"));
+        when(point.getTarget()).thenReturn(new DemoService());
+        AtomicBoolean activeDuringProceed = new AtomicBoolean(true);
+        when(point.proceed()).thenAnswer(invocation -> {
+            activeDuringProceed.set(DataPermissionContext.isActive());
+            return "ignored-result";
+        });
+
+        DataPermissionContext.enter();
+        try {
+            assertThat(aspect.around(point)).isEqualTo("ignored-result");
+            assertThat(activeDuringProceed).isFalse();
+            assertThat(DataPermissionContext.isActive()).isTrue();
+        } finally {
+            DataPermissionContext.exit();
+        }
+        assertThat(DataPermissionContext.isActive()).isFalse();
+    }
+
+    static class UnguardedService {
+        public String unguarded() {
+            return "should-not-run";
+        }
+    }
+
+    @Test
+    void unresolvedAnnotationShouldFailClosed() throws Throwable {
+        DataPermissionAspect aspect = new DataPermissionAspect();
+        ProceedingJoinPoint point = mock(ProceedingJoinPoint.class);
+        MethodSignature signature = mock(MethodSignature.class);
+        when(point.getSignature()).thenReturn(signature);
+        when(signature.getMethod()).thenReturn(UnguardedService.class.getMethod("unguarded"));
+        when(point.getTarget()).thenReturn(new UnguardedService());
+
+        assertThatThrownBy(() -> aspect.around(point))
+            .isInstanceOf(BusinessException.class)
+            .hasMessageContaining("无法解析 @DataPermission");
+        verify(point, never()).proceed();
     }
 }
