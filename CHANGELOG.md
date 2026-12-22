@@ -7,11 +7,42 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [未发布]
+## [4.6.0] - 2026-12-22
 
-> 下一开发版 `4.6.0-SNAPSHOT`（向后兼容的新增与修复；破坏性变更须留到下个主版本）。
+> 次版本升级（`4.5.0` → `4.6.0`），向后兼容：新增 data/crud、cache/tools、messaging/gateway
+> 与 web/core 的增强能力，并修复 #263 的常量时间比较、AI 属性绑定与 XXL-JOB 测试边界。
+
+### 修复
+
+- `FeignHeaderInterceptor` / `AiVectorStoreAutoConfiguration` / XXL-JOB 测试（#263，P2 安全/装配）：
+  网关可信来源标记改为 `MessageDigest.isEqual` 常量时间比较；`AiVectorStoreAutoConfiguration` 补绑
+  `AiProperties`（单独引入时伞开关属性可用）；补 `AiToolAutoConfiguration` 伞开关与
+  `XxlJobAutoConfiguration` 显式 `glue-enabled=true` 正向绑定用例。
 
 ### 新增
+
+**数据访问与 CRUD（#255）**
+
+- `ypbin-starter-data`：`BlockAttackInnerInterceptor`（防全表更新/删除，默认开启）、
+  `OptimisticLockerInnerInterceptor`（`@Version` 乐观锁，默认开启）、慢 SQL 审计（阈值
+  `ypbin.data.slow-sql.threshold-ms`，可选上报 `ypbin.data.sql.slow` 指标）与 `TransactionAfterCommit`
+  （事务提交后执行，无事务立即执行）。
+- `ypbin-starter-extension-crud`：`BaseService#checkUnique(...)` 判重模板；`CrudController` 新增
+  `DELETE /batch`（单批最多 200）与 `PATCH /{id}/status`（仅更新 status，复用 `delete`/`edit`
+  权限与归属校验）。
+
+**缓存与工具（#257）**
+
+- `CacheService` / `RedisCacheService`：新增基于 `SCAN` 游标的 `deleteByPrefix`（不阻塞 Redis）、
+  `batchGet` / `batchSet` pipeline 批量契约（`ypbin.cache.batch-delete.scan-count` 默认 200）。
+- `ypbin-starter-tools`：新增轻量 `StateMachine<S,E>` 建造者原语（转换/守卫/动作，非法转换显式抛错）。
+
+**消息与网关（#258）**
+
+- `ypbin-starter-messaging`：`MessageTemplateRenderer`（`{key}` 占位符 + HTML 转义，未命中保留原样）；
+  SSE `Last-Event-ID` 断线补推与内存循环缓冲 `SseEventStore`（`ypbin.sse.event-store.*`）。
+- `ypbin-starter-cloud-gateway`：`AccessLogGlobalFilter` 记录 method/path/status/耗时/请求 ID
+  （`ypbin.gateway.access-log.*`，正常 INFO、4xx WARN、5xx ERROR）。
 
 **Web 层（#256）**
 
