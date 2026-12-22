@@ -18,6 +18,7 @@ package cn.ypbin.starter.crud.service;
 import cn.ypbin.starter.crud.model.PageQuery;
 import cn.ypbin.starter.crud.model.PageResult;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.baomidou.mybatisplus.spring.service.IService;
 import org.jspecify.annotations.Nullable;
 
@@ -50,4 +51,19 @@ public interface BaseService<T> extends IService<T> {
      * @return 分页结果
      */
     PageResult<T> page(PageQuery query, @Nullable Wrapper<T> wrapper);
+
+    /**
+     * 唯一性校验模板方法：若指定列存在重复值则抛出异常。
+     *
+     * <p>典型场景：新增用户时校验用户名唯一性；更新用户时排除当前用户自身。</p>
+     *
+     * @param column   要校验的列，使用 Lambda 表达式写法（如 {@code User::getName}）
+     * @param value    待校验的值
+     * @param excludeId 排除的 ID（更新场景），为 {@code null} 时不过滤
+     * @param message  唯一性校验失败的异常消息
+     * @throws cn.ypbin.starter.core.exception.BusinessException 当发现重复值时抛出
+     */
+    default void checkUnique(SFunction<T, ?> column, Object value, @Nullable Long excludeId, String message) {
+        throw new UnsupportedOperationException("请在 BaseServiceImpl 子类中实现 checkUnique");
+    }
 }

@@ -52,6 +52,18 @@ public class DataProperties {
     @NestedConfigurationProperty
     private BaseEnum baseEnum = new BaseEnum();
 
+    /** 防全表更新/删除配置 */
+    @NestedConfigurationProperty
+    private BlockAttack blockAttack = new BlockAttack();
+
+    /** 乐观锁插件配置 */
+    @NestedConfigurationProperty
+    private OptimisticLocker optimisticLocker = new OptimisticLocker();
+
+    /** 慢 SQL 审计配置 */
+    @NestedConfigurationProperty
+    private SlowSql slowSql = new SlowSql();
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -98,6 +110,30 @@ public class DataProperties {
 
     public void setBaseEnum(BaseEnum baseEnum) {
         this.baseEnum = baseEnum;
+    }
+
+    public BlockAttack getBlockAttack() {
+        return blockAttack;
+    }
+
+    public void setBlockAttack(BlockAttack blockAttack) {
+        this.blockAttack = blockAttack;
+    }
+
+    public OptimisticLocker getOptimisticLocker() {
+        return optimisticLocker;
+    }
+
+    public void setOptimisticLocker(OptimisticLocker optimisticLocker) {
+        this.optimisticLocker = optimisticLocker;
+    }
+
+    public SlowSql getSlowSql() {
+        return slowSql;
+    }
+
+    public void setSlowSql(SlowSql slowSql) {
+        this.slowSql = slowSql;
     }
 
     /**
@@ -187,6 +223,86 @@ public class DataProperties {
 
         public void setKey(String key) {
             this.key = key;
+        }
+    }
+
+    /**
+     * 防全表更新/删除配置。
+     *
+     * @author wenbin
+     * @since 2026-12-22
+     */
+    public static class BlockAttack {
+
+        /** 配置前缀。 */
+        public static final String PREFIX = "ypbin.data.block-attack";
+
+        /** 是否启用防全表更新/删除，默认开启 */
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+    }
+
+    /**
+     * 乐观锁插件配置。
+     *
+     * @author wenbin
+     * @since 2026-12-22
+     */
+    public static class OptimisticLocker {
+
+        /** 配置前缀。 */
+        public static final String PREFIX = "ypbin.data.optimistic-locker";
+
+        /** 是否启用乐观锁，默认开启 */
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+    }
+
+    /**
+     * 慢 SQL 审计配置。
+     *
+     * @author wenbin
+     * @since 2026-12-22
+     */
+    public static class SlowSql {
+
+        /** 配置前缀。 */
+        public static final String PREFIX = "ypbin.data.slow-sql";
+
+        /** 是否启用慢 SQL 审计，默认开启 */
+        private boolean enabled = true;
+
+        /** 阈值（毫秒），超阈值时记录 WARN，默认 1000ms */
+        private long thresholdMs = 1000L;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public long getThresholdMs() {
+            return thresholdMs;
+        }
+
+        public void setThresholdMs(long thresholdMs) {
+            this.thresholdMs = thresholdMs;
         }
     }
 }

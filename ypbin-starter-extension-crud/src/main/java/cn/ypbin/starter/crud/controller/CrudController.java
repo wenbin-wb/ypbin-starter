@@ -17,8 +17,10 @@ package cn.ypbin.starter.crud.controller;
 
 import cn.ypbin.starter.core.exception.BusinessException;
 import cn.ypbin.starter.core.model.R;
+import cn.ypbin.starter.crud.model.BatchDeleteBody;
 import cn.ypbin.starter.crud.model.PageQuery;
 import cn.ypbin.starter.crud.model.PageResult;
+import cn.ypbin.starter.crud.model.StatusUpdateBody;
 import cn.ypbin.starter.crud.service.BaseService;
 import cn.ypbin.starter.crud.support.CrudReflectSupport;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
@@ -36,6 +38,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -44,9 +47,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 /**
  * 标准 CRUD 控制器抽象类。
  *
- * <p>本类面向「接口形态稳定、业务逻辑较轻」的资源，提供 get/list/page/save/update/delete
- * 六个标准端点。复杂业务、非标准端点或需要精细编排鉴权的控制器，直接声明普通 Controller 即可，
- * 请求上下文读取用 {@code WebRequestUtils}，响应包装直接使用 {@link R} 静态工厂。</p>
+ * <p>本类面向「接口形态稳定、业务逻辑较轻」的资源，提供 get/list/page/save/update/delete/
+ * deleteBatch/updateStatus 八个标准端点。复杂业务、非标准端点或需要精细编排鉴权的控制器，
+ * 直接声明普通 Controller 即可，请求上下文读取用 {@code WebRequestUtils}，响应包装直接使用
+ * {@link R} 静态工厂。</p>
  *
  * <p>为规避 Over-Posting（过度提交）风险，接口层严格区分三类模型：</p>
  * <ul>
@@ -62,8 +66,10 @@ import org.springframework.web.bind.annotation.RequestBody;
  * <p>查询参数类型由泛型 {@code Q} 指定（{@link PageQuery} 或其携带过滤字段的子类），
  * 覆盖 {@link #buildQueryWrapper(PageQuery)} 返回查询条件即可按业务字段过滤。</p>
  *
- * <p><b>权限校验：</b>覆盖 {@link #permissionPrefix()} 返回权限前缀（如 {@code "system:user"}），六个端点即
+ * <p><b>权限校验：</b>覆盖 {@link #permissionPrefix()} 返回权限前缀（如 {@code "system:user"}），
+ * 六个标准端点（get/list/page/save/update/delete）及新增端点（deleteBatch/updateStatus）即
  * 自动按 {@code 前缀:list/add/edit/delete} 校验权限——一次声明、全端点覆盖，避免逐个端点挂注解时漏挂越权。
+ * deleteBatch 与 delete 共用 {@code delete} 动作；updateStatus 与 update/edit 共用 {@code edit} 动作。
  * 默认不校验（仅受全局登录拦截）；也可继续用 {@code @Override} + {@code @SaCheckPermission} 精细控制。</p>
  *
  * @param <T>    数据库实体类型
@@ -354,5 +360,40 @@ public abstract class CrudController<T, ID extends Serializable, REQ, RESP, Q ex
         RESP resp = CrudReflectSupport.instantiate(respType);
         BeanUtils.copyProperties(entity, resp);
         return resp;
+    }
+
+    /**
+     * 批量删除端点：单批最多 {@value BatchDeleteBody#MAX_SIZE} 条，逐 ID 复用归属校验。
+     *
+     * @param body 批量删除请求体
+     */
+    @DeleteMapping("/batch")
+    public R<Void> deleteBatch(@Valid @RequestBody BatchDeleteBody body) {
+        CrudBatchControllerSupport.deleteBatch(this, body);
+        return R.ok();
+    }
+
+    /**
+     * 状态切换端点：仅更新 {@code status} 字段，避免整实体覆写。
+     *
+     * @param id   实体主键
+     * @param body 状态更新请求体
+     */
+    @PatchMapping("/{id}/status")
+    public R<Void> updateStatus(@PathVariable ID id, @Valid @RequestBody StatusUpdateBody body) {
+        CrudBatchControllerSupport.updateStatus(this, id, body);
+        return R.ok();
+    }
+
+    protected void beforeBatchDelete(List<Long> ids) {
+    }
+
+    protected void afterBatchDelete(List<Long> ids) {
+    }
+
+    protected void beforeStatusChange(ID id, Integer status) {
+    }
+
+    protected void afterStatusChange(ID id, Integer status) {
     }
 }

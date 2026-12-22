@@ -15,12 +15,18 @@
  */
 package cn.ypbin.starter.crud.service;
 
+import cn.ypbin.starter.core.exception.BusinessException;
 import cn.ypbin.starter.crud.model.PageQuery;
 import cn.ypbin.starter.crud.model.PageResult;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.metadata.OrderItem;
+import com.baomidou.mybatisplus.core.metadata.TableInfo;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import java.util.regex.Pattern;
@@ -74,5 +80,26 @@ public class BaseServiceImpl<M extends BaseMapper<T>, T>
             page.addOrder(query.isAsc() ? OrderItem.asc(sortField) : OrderItem.desc(sortField));
         }
         return page;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p><b>排除 ID 实现说明</b>：通过 {@link TableInfoHelper} 获取实体的主键列名，
+     * 再追加 {@code ne(keyColumn, excludeId)} 条件，支持自定义主键列名的实体。</p>
+     */
+    @Override
+    public void checkUnique(SFunction<T, ?> column, Object value, @Nullable Long excludeId, String message) {
+        LambdaQueryWrapper<T> wrapper = Wrappers.<T>lambdaQuery().eq(column, value);
+        if (excludeId != null) {
+            Class<T> entityClass = getEntityClass();
+            TableInfo tableInfo = TableInfoHelper.getTableInfo(entityClass);
+            if (tableInfo != null && tableInfo.getKeyColumn() != null) {
+                wrapper.apply(tableInfo.getKeyColumn() + " != {0}", excludeId);
+            }
+        }
+        if (count(wrapper) > 0) {
+            throw new BusinessException(message);
+        }
     }
 }
