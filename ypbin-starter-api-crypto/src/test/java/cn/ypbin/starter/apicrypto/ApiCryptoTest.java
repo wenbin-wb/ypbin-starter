@@ -20,6 +20,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import cn.ypbin.starter.apicrypto.autoconfigure.ApiCryptoAutoConfiguration;
 import cn.ypbin.starter.apicrypto.autoconfigure.ApiCryptoProperties;
 import cn.ypbin.starter.apicrypto.core.AesApiCryptoProvider;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -70,6 +72,27 @@ class ApiCryptoTest {
             .forExecutable(DemoApi.class.getMethod("plain"), -1);
         assertThat(advice.supports(encrypted, null, null)).isTrue();
         assertThat(advice.supports(plain, null, null)).isFalse();
+    }
+
+    @Test
+    void decryptAdviceShouldNotConsumeBlankBody() throws Exception {
+        AesApiCryptoProvider provider = new AesApiCryptoProvider("0123456789abcdef0123456789abcdef");
+        var advice = new cn.ypbin.starter.apicrypto.advice.ApiDecryptRequestAdvice(provider);
+        org.springframework.http.HttpInputMessage input = new org.springframework.http.HttpInputMessage() {
+            @Override
+            public java.io.InputStream getBody() {
+                return new ByteArrayInputStream("   ".getBytes(StandardCharsets.UTF_8));
+            }
+
+            @Override
+            public org.springframework.http.HttpHeaders getHeaders() {
+                return new org.springframework.http.HttpHeaders();
+            }
+        };
+
+        org.springframework.http.HttpInputMessage result = advice.beforeBodyRead(input, null, null, null);
+
+        assertThat(result.getBody().readAllBytes()).isEmpty();
     }
 
     @Test

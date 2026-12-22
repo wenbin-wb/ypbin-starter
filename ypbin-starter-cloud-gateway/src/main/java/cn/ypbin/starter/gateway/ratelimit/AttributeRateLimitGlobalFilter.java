@@ -149,8 +149,16 @@ public class AttributeRateLimitGlobalFilter implements GlobalFilter, Ordered {
             return qpsCount.flatMap(count ->
                 decide(exchange, chain, dimension, count, qpsLimit, 0L, quotaLimit));
         }
-        return qpsCount.flatMap(count -> incr(quotaKey(dimension, now), quotaTtlSeconds(now))
-            .flatMap(quotaCount -> decide(exchange, chain, dimension, count, qpsLimit, quotaCount, quotaLimit)));
+        return qpsCount.flatMap(count -> {
+            if (!FixedWindowRateLimit.forCount(count, qpsLimit).allowed()) {
+                // QPS 已超限：不再递增日配额（避免压测/攻击打满 429 时耗尽合法用户的日配额）
+                warnRejected(dimension, count, qpsLimit, 0L, quotaLimit);
+                return reject(exchange, "请求过于频繁，请稍后重试（每 " + windowSeconds() + " 秒最多 "
+                    + qpsLimit + " 次）");
+            }
+            return incr(quotaKey(dimension, now), quotaTtlSeconds(now))
+                .flatMap(quotaCount -> decide(exchange, chain, dimension, count, qpsLimit, quotaCount, quotaLimit));
+        });
     }
 
     /**

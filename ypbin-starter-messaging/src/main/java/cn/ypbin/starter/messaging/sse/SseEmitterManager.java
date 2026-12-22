@@ -314,6 +314,7 @@ public class SseEmitterManager implements DisposableBean {
         try {
             emitter.send(SseEmitter.event().comment("connected"));
         } catch (IOException e) {
+            cancelHeartbeat(heartbeat);
             unregister.run();
         }
         return emitter;

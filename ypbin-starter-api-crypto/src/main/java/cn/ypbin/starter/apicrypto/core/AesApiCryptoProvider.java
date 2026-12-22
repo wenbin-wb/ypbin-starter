@@ -15,6 +15,8 @@
  */
 package cn.ypbin.starter.apicrypto.core;
 
+import cn.ypbin.starter.core.exception.BusinessException;
+import cn.ypbin.starter.core.exception.GlobalErrorCode;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -36,6 +38,11 @@ public class AesApiCryptoProvider implements ApiCryptoProvider {
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
     private static final int IV_LENGTH = 12;
     private static final int TAG_LENGTH_BIT = 128;
+
+    /** GCM 认证标签字节数（12 字节 IV + 16 字节 Tag 为最短合法密文） */
+    private static final int TAG_LENGTH_BYTES = TAG_LENGTH_BIT / Byte.SIZE;
+
+    private static final int MIN_CIPHERTEXT_BYTES = IV_LENGTH + TAG_LENGTH_BYTES;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final byte[] key;
@@ -80,6 +87,9 @@ public class AesApiCryptoProvider implements ApiCryptoProvider {
     public String decrypt(String cipherText) {
         try {
             byte[] combined = Base64.getDecoder().decode(cipherText);
+            if (combined.length < MIN_CIPHERTEXT_BYTES) {
+                throw new BusinessException(GlobalErrorCode.BAD_REQUEST, "接口请求解密失败：密文长度非法");
+            }
             byte[] iv = new byte[IV_LENGTH];
             System.arraycopy(combined, 0, iv, 0, IV_LENGTH);
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
@@ -87,8 +97,12 @@ public class AesApiCryptoProvider implements ApiCryptoProvider {
                 new GCMParameterSpec(TAG_LENGTH_BIT, iv));
             byte[] plain = cipher.doFinal(combined, IV_LENGTH, combined.length - IV_LENGTH);
             return new String(plain, StandardCharsets.UTF_8);
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
-            throw new IllegalStateException("接口请求解密失败", e);
+            BusinessException failure = new BusinessException(GlobalErrorCode.BAD_REQUEST, "接口请求解密失败");
+            failure.initCause(e);
+            throw failure;
         }
     }
 }

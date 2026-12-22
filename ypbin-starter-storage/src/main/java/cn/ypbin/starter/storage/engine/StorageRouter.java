@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 
 /**
  * 存储策略路由器。
@@ -36,7 +37,7 @@ import org.slf4j.LoggerFactory;
  * @author wenbin
  * @since 2026-07-30
  */
-public class StorageRouter {
+public class StorageRouter implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(StorageRouter.class);
 
@@ -96,6 +97,16 @@ public class StorageRouter {
      */
     public void unregister(String platform) {
         closeQuietly(strategies.remove(platform));
+    }
+
+    /**
+     * 容器关闭时释放全部存储策略（S3Client/S3Presigner 等的线程池与连接池）。
+     */
+    @Override
+    public void destroy() {
+        List<StorageStrategy> toClose = new ArrayList<>(strategies.values());
+        strategies.clear();
+        toClose.forEach(StorageRouter::closeQuietly);
     }
 
     /**

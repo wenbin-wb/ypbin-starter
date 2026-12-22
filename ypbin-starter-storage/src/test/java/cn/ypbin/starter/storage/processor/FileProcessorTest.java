@@ -70,6 +70,20 @@ class FileProcessorTest {
     }
 
     @Test
+    void sizeValidator_declaredSizeSmallerThanActualStillBounded() throws Exception {
+        FileSizeValidator validator = new FileSizeValidator(8);
+        UploadContext ctx = new UploadContext();
+        ctx.setSize(3);
+        ctx.setInputStream(new ByteArrayInputStream(new byte[20]));
+        validator.process(ctx);
+
+        assertThat(ctx.getInputStream()).isInstanceOf(BoundedInputStream.class);
+        assertThatThrownBy(() -> ctx.getInputStream().readAllBytes())
+            .isInstanceOf(StorageException.class)
+            .hasMessageContaining("上限");
+    }
+
+    @Test
     void sizeValidator_unknownSize_boundedStreamThrowsWhenExceeded() throws Exception {
         // 未知大小流实际读取超过上限时中断
         FileSizeValidator validator = new FileSizeValidator(4);

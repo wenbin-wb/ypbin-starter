@@ -57,7 +57,18 @@ public class ApiDecryptRequestAdvice implements RequestBodyAdvice {
         Type targetType, Class<? extends HttpMessageConverter<?>> converterType) throws IOException {
         String cipher = new String(inputMessage.getBody().readAllBytes(), StandardCharsets.UTF_8).trim();
         if (cipher.isEmpty()) {
-            return inputMessage;
+            // 流已被读尽：不能原样返回 inputMessage，否则下游二次读取得到 0 字节
+            return new HttpInputMessage() {
+                @Override
+                public InputStream getBody() {
+                    return new ByteArrayInputStream(new byte[0]);
+                }
+
+                @Override
+                public HttpHeaders getHeaders() {
+                    return inputMessage.getHeaders();
+                }
+            };
         }
         String plain = cryptoProvider.decrypt(cipher);
         byte[] plainBytes = plain.getBytes(StandardCharsets.UTF_8);

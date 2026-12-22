@@ -43,15 +43,13 @@ public class FileSizeValidator implements FileProcessor {
 
     @Override
     public void process(UploadContext context) {
-        if (context.getSize() > 0) {
-            // 已知大小：直接校验，避免无谓包装
-            if (context.getSize() > maxFileSize) {
-                throw new StorageException(
-                    "文件大小 " + context.getSize() + " 字节超过上限 " + maxFileSize + " 字节");
-            }
-            return;
+        long declaredSize = context.getSize();
+        if (declaredSize > maxFileSize) {
+            throw new StorageException(
+                "文件大小 " + declaredSize + " 字节超过上限 " + maxFileSize + " 字节");
         }
-        // 未知大小（缺 Content-Length 的流式上传）：包装为限流流，写入超上限即中断，防无限落盘
+        // 无论声明大小是否已知，一律用限流流兜底：调用方伪造较小的 size/Content-Length 时，
+        // 仍会在实际读取超过上限处中断，防绕过限制写满磁盘
         if (context.getInputStream() != null) {
             context.setInputStream(new BoundedInputStream(context.getInputStream(), maxFileSize));
         }

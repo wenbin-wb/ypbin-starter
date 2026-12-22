@@ -25,6 +25,7 @@ import cn.ypbin.starter.storage.strategy.StorageStrategy;
 import java.io.InputStream;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -98,6 +99,97 @@ class StorageRouterTest {
         assertThat(router.platforms()).containsExactlyInAnyOrder("oss", "minio");
         assertThat(router.route(null).platform()).isEqualTo("oss");
         assertThatThrownBy(() -> router.route("local")).isInstanceOf(StorageException.class);
+    }
+
+    @Test
+    void destroyShouldCloseAllStrategies() {
+        AtomicInteger closed = new AtomicInteger();
+        StorageStrategy second = new StorageStrategy() {
+            @Override
+            public String platform() {
+                return "oss";
+            }
+
+            @Override
+            public String defaultBucket() {
+                return "default";
+            }
+
+            @Override
+            public FileInfo upload(UploadContext context) {
+                return null;
+            }
+
+            @Override
+            public InputStream download(String bucket, String path) {
+                return null;
+            }
+
+            @Override
+            public void delete(String bucket, String path) {
+            }
+
+            @Override
+            public boolean exists(String bucket, String path) {
+                return false;
+            }
+
+            @Override
+            public String url(String bucket, String path, Duration expire) {
+                return null;
+            }
+
+            @Override
+            public void close() {
+                closed.incrementAndGet();
+            }
+        };
+        StorageStrategy trackedFirst = new StorageStrategy() {
+            @Override
+            public String platform() {
+                return "first";
+            }
+
+            @Override
+            public String defaultBucket() {
+                return "default";
+            }
+
+            @Override
+            public FileInfo upload(UploadContext context) {
+                return null;
+            }
+
+            @Override
+            public InputStream download(String bucket, String path) {
+                return null;
+            }
+
+            @Override
+            public void delete(String bucket, String path) {
+            }
+
+            @Override
+            public boolean exists(String bucket, String path) {
+                return false;
+            }
+
+            @Override
+            public String url(String bucket, String path, Duration expire) {
+                return null;
+            }
+
+            @Override
+            public void close() {
+                closed.incrementAndGet();
+            }
+        };
+        StorageRouter router = new StorageRouter(List.of(trackedFirst, second), "first");
+
+        router.destroy();
+
+        assertThat(closed).hasValue(2);
+        assertThat(router.platforms()).isEmpty();
     }
 
     @Test
