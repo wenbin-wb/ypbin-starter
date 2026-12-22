@@ -15,6 +15,7 @@
  */
 package cn.ypbin.starter.cache.autoconfigure;
 
+import cn.ypbin.starter.cache.util.RedisUtils;
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -42,11 +43,75 @@ public class CacheProperties {
      */
     private Duration loadWaitTimeout = Duration.ofSeconds(5);
 
+    /**
+     * 按前缀清理缓存的调优项（{@code ypbin.cache.batch-delete.*}）。
+     *
+     * @since 2026-12-22
+     */
+    private final BatchDelete batchDelete = new BatchDelete();
+
     public Duration getLoadWaitTimeout() {
         return loadWaitTimeout;
     }
 
     public void setLoadWaitTimeout(Duration loadWaitTimeout) {
         this.loadWaitTimeout = loadWaitTimeout;
+    }
+
+    public BatchDelete getBatchDelete() {
+        return batchDelete;
+    }
+
+    /**
+     * 前缀批量删除配置。
+     *
+     * <p>只承载扫描步长这一项运行时调优值；真正的删除逻辑在
+     * {@link RedisUtils#deleteBatchByPrefix(String, int)}（{@code RedisCacheService} 与静态门面共用同一实现）。</p>
+     *
+     * <p>步长的上下限与默认值不在本类重复定义，直接引用 {@link RedisUtils} 的同名常量：两处各写一份
+     * 常数会在后续调参时悄悄分叉，而这类分叉不会编译失败、只会表现为「配置改了没效果」。</p>
+     *
+     * @since 2026-12-22
+     */
+    public static class BatchDelete {
+
+        /**
+         * 本组配置的完整前缀。
+         *
+         * @since 2026-12-22
+         */
+        public static final String PREFIX = CacheProperties.PREFIX + ".batch-delete";
+
+        /**
+         * 传递给 Redis {@code SCAN} 命令 {@code COUNT} 选项的步长，默认
+         * {@value RedisUtils#DEFAULT_SCAN_COUNT}。
+         *
+         * <p>该值是<strong>提示</strong>而非硬上限：Redis 允许单次返回多于或少于 COUNT 的键。
+         * 取值越大，单次 SCAN 耗时越长但总迭代次数越少；取值越小，单次 SCAN 更快但总迭代次数增多。
+         * 越界值由 {@link #normalizedScanCount()} 夹取到
+         * [{@value RedisUtils#MIN_SCAN_COUNT}, {@value RedisUtils#MAX_SCAN_COUNT}]，
+         * 防止极端配置把 Redis 拖入长阻塞（过大）或把迭代次数放大到不可接受（过小）。</p>
+         *
+         * @since 2026-12-22
+         */
+        private int scanCount = RedisUtils.DEFAULT_SCAN_COUNT;
+
+        public int getScanCount() {
+            return scanCount;
+        }
+
+        public void setScanCount(int scanCount) {
+            this.scanCount = scanCount;
+        }
+
+        /**
+         * 将配置值夹取到合法区间后的扫描步长。
+         *
+         * @return 可直接传给 SCAN 的 COUNT 值
+         * @since 2026-12-22
+         */
+        public int normalizedScanCount() {
+            return RedisUtils.normalizeScanCount(scanCount);
+        }
     }
 }

@@ -21,6 +21,7 @@ import cn.ypbin.starter.cache.core.CacheService;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
@@ -117,6 +118,36 @@ class MultiLevelCacheServiceTest {
             T loaded = loader.get();
             store.put(key, loaded);
             return loaded;
+        }
+
+        @Override
+        public long deleteByPrefix(String prefix) {
+            long c = 0;
+            for (String k : new ArrayList<>(store.keySet())) {
+                if (k.startsWith(prefix) && store.remove(k) != null) {
+                    c++;
+                }
+            }
+            return c;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <K, T> Map<K, T> batchGet(Collection<K> keys, Class<T> type) {
+            getCount.incrementAndGet();
+            Map<K, T> result = new HashMap<>();
+            for (K key : keys) {
+                Object v = store.get(String.valueOf(key));
+                if (v != null) {
+                    result.put(key, (T) v);
+                }
+            }
+            return result;
+        }
+
+        @Override
+        public <K, T> void batchSet(Map<K, T> entries, Duration ttl) {
+            entries.forEach((key, value) -> store.put(String.valueOf(key), value));
         }
     }
 

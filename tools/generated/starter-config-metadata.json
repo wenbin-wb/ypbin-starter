@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T09:51:55.094Z",
+  "generatedAt": "2026-12-22T10:20:36.439Z",
   "sourceRoot": "ypbin-starter",
   "methodology": [
     "扫描各模块 target/classes/META-INF/spring-configuration-metadata.json（spring-boot-configuration-processor 产物）",
@@ -13,9 +13,9 @@
   "summary": {
     "moduleCount": 41,
     "modulesWithConfigCount": 31,
-    "customPropertyCount": 434,
+    "customPropertyCount": 435,
     "standardHostPropertyCount": 40,
-    "totalEntryCount": 474,
+    "totalEntryCount": 475,
     "modulesWithoutMetadata": 11
   },
   "prefixIndex": [
@@ -1693,6 +1693,26 @@
       "configurationProperties": [
         {
           "module": "ypbin-starter-cache",
+          "key": "ypbin.cache.batch-delete.scan-count",
+          "type": "java.lang.Integer",
+          "defaultDefined": false,
+          "defaultValue": null,
+          "required": false,
+          "requiredWhen": null,
+          "description": "传递给 Redis SCAN 命令 COUNT 选项的步长，默认 {@value RedisUtils#DEFAULT_SCAN_COUNT}。",
+          "allowedValues": [],
+          "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
+          "safetyNotes": [],
+          "sources": [],
+          "default": null,
+          "values": [],
+          "notes": [],
+          "source": [],
+          "group": "ypbin.cache",
+          "deprecation": null
+        },
+        {
+          "module": "ypbin-starter-cache",
           "key": "ypbin.cache.enabled",
           "type": "java.lang.Boolean",
           "defaultDefined": true,
@@ -1727,7 +1747,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-cache/src/main/java/cn/ypbin/starter/cache/autoconfigure/CacheProperties.java",
-              "line": 43
+              "line": 44
             }
           ],
           "default": "5s",
@@ -1737,7 +1757,7 @@
             {
               "kind": "java-property",
               "path": "ypbin-starter-cache/src/main/java/cn/ypbin/starter/cache/autoconfigure/CacheProperties.java",
-              "line": 43
+              "line": 44
             }
           ],
           "group": "ypbin.cache",

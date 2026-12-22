@@ -108,7 +108,7 @@ public class CacheAutoConfiguration {
      * Bean 名仍是 {@code cacheService}（宿主按名注入不破），实际实现由多级配置提供。</p>
      *
      * @param redisTemplate String 键 + JSON 值的 Redis 模板
-     * @param properties    缓存通用配置（回源等待上限）
+     * @param properties    缓存通用配置（回源等待上限、按前缀删除的 SCAN 步长）
      * @return 单级缓存服务
      */
     @Bean
@@ -116,7 +116,8 @@ public class CacheAutoConfiguration {
     @ConditionalOnProperty(prefix = MultiLevelCacheProperties.PREFIX, name = "enabled",
         havingValue = "false", matchIfMissing = true)
     public CacheService cacheService(RedisTemplate<String, Object> redisTemplate, CacheProperties properties) {
-        return new RedisCacheService(redisTemplate, properties.getLoadWaitTimeout());
+        return new RedisCacheService(redisTemplate, properties.getLoadWaitTimeout(),
+            properties.getBatchDelete().normalizedScanCount());
     }
 
     /**

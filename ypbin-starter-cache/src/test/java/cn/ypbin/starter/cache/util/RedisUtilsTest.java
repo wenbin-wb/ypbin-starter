@@ -16,18 +16,25 @@
 package cn.ypbin.starter.cache.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
@@ -116,5 +123,73 @@ class RedisUtilsTest {
         field.setAccessible(true);
         field.set(null, null);
         assertThat(RedisUtils.class).isNotNull();
+    }
+
+    @Test
+    void deleteBatchByPrefixShouldScanInsteadOfKeysAndDeleteInBatches() {
+        // 必须走 SCAN（KEYS 是 O(N) 全阻塞），并按步长分批 DEL
+        Cursor<String> cursor = cursor("user:1", "user:2");
+        doReturn(cursor).when(template).scan(any(ScanOptions.class));
+        doReturn(2L).when(template).delete(any(java.util.Collection.class));
+
+        assertThat(RedisUtils.deleteBatchByPrefix("user:", 200)).isEqualTo(2L);
+
+        ArgumentCaptor<ScanOptions> captor = ArgumentCaptor.forClass(ScanOptions.class);
+        verify(template).scan(captor.capture());
+        assertThat(captor.getValue().getPattern()).isEqualTo("user:*");
+        assertThat(captor.getValue().getCount()).isEqualTo(200L);
+        verify(template, never()).keys(anyString());
+    }
+
+    @Test
+    void deleteBatchByPrefixShouldEscapeGlobMetacharacters() {
+        Cursor<String> empty = cursor();
+        doReturn(empty).when(template).scan(any(ScanOptions.class));
+        doReturn(0L).when(template).delete(any(java.util.Collection.class));
+
+        RedisUtils.deleteBatchByPrefix("a*b?", 200);
+
+        ArgumentCaptor<ScanOptions> captor = ArgumentCaptor.forClass(ScanOptions.class);
+        verify(template).scan(captor.capture());
+        assertThat(captor.getValue().getPattern()).as("元字符必须转义，避免越界删除").isEqualTo("a\\*b\\?*");
+    }
+
+    @Test
+    void deleteBatchByPrefixShouldDefaultToConfiguredScanCount() {
+        Cursor<String> empty = cursor();
+        doReturn(empty).when(template).scan(any(ScanOptions.class));
+        doReturn(0L).when(template).delete(any(java.util.Collection.class));
+
+        RedisUtils.deleteBatchByPrefix("x:");
+
+        ArgumentCaptor<ScanOptions> captor = ArgumentCaptor.forClass(ScanOptions.class);
+        verify(template).scan(captor.capture());
+        assertThat(captor.getValue().getCount()).isEqualTo((long) RedisUtils.DEFAULT_SCAN_COUNT);
+    }
+
+    @Test
+    void deleteBatchByPrefixShouldRejectEmptyOrNullPrefix() {
+        assertThatThrownBy(() -> RedisUtils.deleteBatchByPrefix(null, 200))
+            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> RedisUtils.deleteBatchByPrefix("", 200))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("空前缀");
+    }
+
+    @Test
+    void normalizeScanCountShouldClampToRange() {
+        assertThat(RedisUtils.normalizeScanCount(0)).isEqualTo(RedisUtils.MIN_SCAN_COUNT);
+        assertThat(RedisUtils.normalizeScanCount(-1)).isEqualTo(RedisUtils.MIN_SCAN_COUNT);
+        assertThat(RedisUtils.normalizeScanCount(10_000)).isEqualTo(RedisUtils.MAX_SCAN_COUNT);
+        assertThat(RedisUtils.normalizeScanCount(300)).isEqualTo(300);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Cursor<String> cursor(String... keys) {
+        Cursor<String> cursor = mock(Cursor.class);
+        AtomicInteger index = new AtomicInteger();
+        when(cursor.hasNext()).thenAnswer(invocation -> index.get() < keys.length);
+        when(cursor.next()).thenAnswer(invocation -> keys[index.getAndIncrement()]);
+        return cursor;
     }
 }

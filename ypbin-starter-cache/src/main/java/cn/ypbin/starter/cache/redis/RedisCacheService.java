@@ -16,9 +16,14 @@
 package cn.ypbin.starter.cache.redis;
 
 import cn.ypbin.starter.cache.core.CacheService;
+import cn.ypbin.starter.cache.util.RedisUtils;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
@@ -26,7 +31,10 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.core.RedisOperations;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.SessionCallback;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 /**
@@ -34,6 +42,10 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
  *
  * <p>{@link #getOrLoad} 内置防击穿（回源加分布式短锁单飞）、防穿透（空值哨兵短时缓存）、
  * 防雪崩（TTL 随机扰动）三重保护。</p>
+ *
+ * <p>{@link #deleteByPrefix(String)}、{@link #batchGet(Collection, Class)} 与
+ * {@link #batchSet(Map, Duration)} 面向批量场景：前者用 {@code SCAN} 游标替代阻塞的 {@code KEYS}
+ * 并按步长分批删除，后两者在单次 pipeline 内完成全部读写，把 N 次 RTT 压到 1 次。</p>
  *
  * @author wenbin
  * @since 2026-07-30
@@ -61,6 +73,17 @@ public class RedisCacheService implements CacheService {
     /** 未配置时的回源等待上限（见 {@code CacheProperties#loadWaitTimeout}） */
     public static final Duration DEFAULT_LOAD_WAIT_TIMEOUT = Duration.ofSeconds(5);
 
+    /**
+     * 批量读取结果 Map 的初始容量上限。
+     *
+     * <p>已知命中数时按入参大小预分配能省掉扩容拷贝，但入参可能来自不受控的调用方，
+     * 直接 {@code new LinkedHashMap<>(ordered.size())} 会让一次误传十万键的调用立刻吃掉可观内存；
+     * 超过该容量后交给 HashMap 自行增长。</p>
+     *
+     * @since 2026-12-22
+     */
+    private static final int DEFAULT_BATCH_CAPACITY = 1024;
+
     private static final DefaultRedisScript<Long> COMPARE_AND_DELETE_SCRIPT = new DefaultRedisScript<>(
         "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
         Long.class);
@@ -69,6 +92,13 @@ public class RedisCacheService implements CacheService {
 
     /** 回源等待上限：没抢到回源锁的请求等待先到者回填的最长时间 */
     private final Duration loadWaitTimeout;
+
+    /**
+     * 按前缀删除时的 SCAN 步长（已夹取到合法区间）。
+     *
+     * @since 2026-12-22
+     */
+    private final int scanCount;
 
     /** 等待超时告警的最小间隔（持续慢回源时不刷屏） */
     private static final long WAIT_TIMEOUT_WARN_INTERVAL_NANOS = Duration.ofSeconds(60).toNanos();
@@ -87,10 +117,26 @@ public class RedisCacheService implements CacheService {
      *                        {@link #DEFAULT_LOAD_WAIT_TIMEOUT}
      */
     public RedisCacheService(RedisTemplate<String, Object> redisTemplate, @Nullable Duration loadWaitTimeout) {
+        this(redisTemplate, loadWaitTimeout, RedisUtils.DEFAULT_SCAN_COUNT);
+    }
+
+    /**
+     * 以指定回源等待上限与 SCAN 步长构造。
+     *
+     * @param redisTemplate   Redis 模板
+     * @param loadWaitTimeout 未抢到回源锁时的最长等待时间；为 {@code null} 或非正时回退到
+     *                        {@link #DEFAULT_LOAD_WAIT_TIMEOUT}
+     * @param scanCount       按前缀删除时的 SCAN {@code COUNT}；越界值夹取到
+     *                        [{@link RedisUtils#MIN_SCAN_COUNT}, {@link RedisUtils#MAX_SCAN_COUNT}]
+     * @since 2026-12-22
+     */
+    public RedisCacheService(RedisTemplate<String, Object> redisTemplate, @Nullable Duration loadWaitTimeout,
+                             int scanCount) {
         this.redisTemplate = redisTemplate;
         this.loadWaitTimeout = loadWaitTimeout == null || loadWaitTimeout.isZero() || loadWaitTimeout.isNegative()
             ? DEFAULT_LOAD_WAIT_TIMEOUT
             : loadWaitTimeout;
+        this.scanCount = RedisUtils.normalizeScanCount(scanCount);
     }
 
     @Override
@@ -135,6 +181,149 @@ public class RedisCacheService implements CacheService {
     public long delete(Collection<String> keys) {
         Long count = redisTemplate.delete(keys);
         return count == null ? 0L : count;
+    }
+
+    /**
+     * 按前缀批量删除（{@code SCAN} 游标迭代 + 分批 {@code DEL}）。
+     *
+     * <p>删除逻辑集中在 {@link RedisUtils#deleteByPrefix(RedisTemplate, String, int)}，与静态门面共用
+     * 同一实现：两处各写一份 {@code SCAN} 循环，转义规则与分批边界迟早分叉，而这类分叉只会在生产上
+     * 表现为「有的入口删多了、有的删少了」。走显式模板版而非静态门面版，是为了用本实例注入的
+     * {@code redisTemplate}，不额外依赖容器里的同名 Bean。</p>
+     *
+     * @param prefix 键前缀（非空，按字面匹配）
+     * @return 实际删除的键数量
+     */
+    @Override
+    public long deleteByPrefix(String prefix) {
+        return RedisUtils.deleteByPrefix(redisTemplate, prefix, scanCount);
+    }
+
+    /**
+     * 批量读取：单次 pipeline 内发出全部 {@code GET}，把 N 次 RTT 压到 1 次。
+     *
+     * <p>返回的 Map 只包含命中的键：未命中与防穿透哨兵都不放进结果，调用方用 {@code containsKey}
+     * 判断命中。若把 {@code null} 当作值放进 Map，{@code Map.get} 返回 {@code null} 时无法区分
+     * 「未命中」与「命中且值为空」。</p>
+     *
+     * @param keys 键集合
+     * @param type 期望类型（仅作类型标记，类型还原由值序列化器完成，与 {@link #get} 同口径）
+     * @param <K>  键类型
+     * @param <T>  值类型
+     * @return 命中的键值对；入参为空集时返回空 Map
+     */
+    @Override
+    @SuppressWarnings("unchecked")
+    public <K, T> Map<K, T> batchGet(Collection<K> keys, Class<T> type) {
+        Objects.requireNonNull(type, "type 不能为空");
+        if (keys.isEmpty()) {
+            return Map.of();
+        }
+        List<K> ordered = new ArrayList<>(keys.size());
+        for (K key : keys) {
+            // 入口统一校验：pipeline 一旦发出中途抛错，已发送的命令无法撤回，故先扫一遍再发
+            ordered.add(Objects.requireNonNull(key, "keys 不能包含 null 元素"));
+        }
+        List<Object> values = redisTemplate.executePipelined(new PipelineGetCallback<>(ordered));
+        Map<K, T> result = new LinkedHashMap<>(Math.min(ordered.size(), DEFAULT_BATCH_CAPACITY));
+        int limit = Math.min(ordered.size(), values.size());
+        for (int i = 0; i < limit; i++) {
+            Object raw = values.get(i);
+            if (raw == null || NULL_SENTINEL.equals(raw)) {
+                continue;
+            }
+            result.put(ordered.get(i), (T) raw);
+        }
+        return result;
+    }
+
+    /**
+     * 批量写入：单次 pipeline 内发出全部 {@code SET}（可带统一 TTL）。
+     *
+     * @param entries 键值对
+     * @param ttl     统一过期时长，{@code null} 表示永不过期
+     * @param <K>     键类型
+     * @param <T>     值类型
+     */
+    @Override
+    public <K, T> void batchSet(Map<K, T> entries, @Nullable Duration ttl) {
+        if (entries.isEmpty()) {
+            return;
+        }
+        List<Map.Entry<K, T>> snapshot = new ArrayList<>(entries.size());
+        for (Map.Entry<K, T> entry : entries.entrySet()) {
+            snapshot.add(Map.entry(
+                Objects.requireNonNull(entry.getKey(), "entries 不能包含 null 键"),
+                Objects.requireNonNull(entry.getValue(), "entries 不能包含 null 值")));
+        }
+        redisTemplate.executePipelined(new PipelineSetCallback<>(snapshot, ttl));
+    }
+
+    /**
+     * pipeline 批量读回调。
+     *
+     * <p>独立成<strong>类级</strong>内部类而非方法内匿名类：{@code executePipelined} 要求回调
+     * {@code return null}，而源码规约扫描会把方法体内嵌套类型的 {@code return null} 计入外层方法，
+     * 使返回集合的 {@link #batchGet} 被判为「集合返回 null」。</p>
+     *
+     * @param <K> 键类型
+     * @since 2026-12-22
+     */
+    private static final class PipelineGetCallback<K> implements SessionCallback<Object> {
+
+        private final List<K> keys;
+
+        private PipelineGetCallback(List<K> keys) {
+            this.keys = keys;
+        }
+
+        @Override
+        @SuppressWarnings({"unchecked", "NullAway"})
+        public <K1, V1> Object execute(RedisOperations<K1, V1> operations) {
+            ValueOperations<K1, V1> valueOps = operations.opsForValue();
+            for (K key : keys) {
+                // 键的字符串化与 template 的 keySerializer 保持一致（String 键 + JSON 值）
+                valueOps.get((K1) (Object) String.valueOf(key));
+            }
+            // pipeline 回调必须返回 null，结果由 executePipelined 统一收集
+            return null;
+        }
+    }
+
+    /**
+     * pipeline 批量写回调。
+     *
+     * @param <K> 键类型
+     * @param <T> 值类型
+     * @since 2026-12-22
+     */
+    private static final class PipelineSetCallback<K, T> implements SessionCallback<Object> {
+
+        private final List<Map.Entry<K, T>> entries;
+        @Nullable
+        private final Duration ttl;
+
+        private PipelineSetCallback(List<Map.Entry<K, T>> entries, @Nullable Duration ttl) {
+            this.entries = entries;
+            this.ttl = ttl;
+        }
+
+        @Override
+        @SuppressWarnings({"unchecked", "NullAway"})
+        public <K1, V1> Object execute(RedisOperations<K1, V1> operations) {
+            ValueOperations<K1, V1> valueOps = operations.opsForValue();
+            for (Map.Entry<K, T> entry : entries) {
+                K1 key = (K1) (Object) String.valueOf(entry.getKey());
+                V1 value = (V1) entry.getValue();
+                if (ttl == null) {
+                    valueOps.set(key, value);
+                } else {
+                    valueOps.set(key, value, ttl);
+                }
+            }
+            // pipeline 回调必须返回 null，结果由 executePipelined 统一收集（写入无返回值需要收集）
+            return null;
+        }
     }
 
     @Override
