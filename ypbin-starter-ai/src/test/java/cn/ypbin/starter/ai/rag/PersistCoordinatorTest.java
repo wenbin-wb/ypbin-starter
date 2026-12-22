@@ -47,6 +47,75 @@ class PersistCoordinatorTest {
     private static final int CONCURRENT_THREADS = 16;
 
     @Test
+    @DisplayName("flush 等待正在进行的写盘结束，不丢数据")
+    void flushShouldWaitForInFlightWrite(@TempDir Path dir) throws Exception {
+        Path target = dir.resolve("store.json");
+        CountDownLatch writeStarted = new CountDownLatch(1);
+        CountDownLatch releaseWrite = new CountDownLatch(1);
+        AtomicInteger writes = new AtomicInteger();
+        PersistCoordinator coordinator = new PersistCoordinator(target.toString(), 0, file -> {
+            int index = writes.incrementAndGet();
+            if (index == 1) {
+                writeStarted.countDown();
+                await(releaseWrite);
+            }
+            writeText(file, "v" + index);
+        });
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            pool.submit(coordinator::markDirty);
+            assertThat(writeStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            CountDownLatch flushDone = new CountDownLatch(1);
+            pool.submit(() -> {
+                coordinator.flush();
+                flushDone.countDown();
+            });
+            // flush 必须等待第一轮写盘完成（不能被「单飞已被占用」直接返回）
+            assertThat(flushDone.await(200, TimeUnit.MILLISECONDS)).isFalse();
+
+            releaseWrite.countDown();
+            assertThat(flushDone.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(readText(target)).isEqualTo("v" + writes.get());
+        } finally {
+            releaseWrite.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("close 在写盘进行中优雅关停，不丢已触发变更")
+    void closeShouldWaitForInFlightWrite(@TempDir Path dir) throws Exception {
+        Path target = dir.resolve("store.json");
+        CountDownLatch writeStarted = new CountDownLatch(1);
+        CountDownLatch releaseWrite = new CountDownLatch(1);
+        AtomicInteger writes = new AtomicInteger();
+        PersistCoordinator coordinator = new PersistCoordinator(target.toString(), 0, file -> {
+            if (writes.incrementAndGet() == 1) {
+                writeStarted.countDown();
+                await(releaseWrite);
+            }
+            writeText(file, "final");
+        });
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            pool.submit(coordinator::markDirty);
+            assertThat(writeStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            pool.submit(coordinator::close);
+            Thread.sleep(150);
+            releaseWrite.countDown();
+            pool.shutdown();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(readText(target)).isEqualTo("final");
+        } finally {
+            releaseWrite.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     @DisplayName("写透模式：每次变更即落盘")
     void writeThroughShouldPersistEveryChange(@TempDir Path dir) {
         Path target = dir.resolve("store.json");

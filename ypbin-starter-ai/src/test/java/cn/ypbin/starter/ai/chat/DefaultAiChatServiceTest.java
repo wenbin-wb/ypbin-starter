@@ -16,8 +16,12 @@
 package cn.ypbin.starter.ai.chat;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
 
 /**
  * {@link DefaultAiChatService} 单元测试。
@@ -38,22 +42,49 @@ class DefaultAiChatServiceTest {
     }
 
     @Test
-    void chatStream_throwsException_whenNoModelConfigured() {
+    void chatStream_throwsExceptionOnSubscribe_whenNoModelConfigured() {
         DefaultAiChatService chatService = new DefaultAiChatService(
                 null, null, null, null, "Default System", false, 10000, null);
 
-        assertThatThrownBy(() -> chatService.chatStream("conv-1", "你好"))
+        // 资源创建延迟到订阅：调用时不抛，订阅时才失败（避免未订阅时创建客户端泄漏）
+        Flux<String> flux = chatService.chatStream("conv-1", "你好");
+        assertThatThrownBy(flux::blockLast)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("未配置可用的模型");
     }
 
     @Test
-    void chatWithKnowledge_throwsException_whenNoModelConfigured() {
+    void chatWithKnowledge_throwsExceptionOnSubscribe_whenNoModelConfigured() {
         DefaultAiChatService chatService = new DefaultAiChatService(
                 null, null, null, null, "Default System", false, 10000, null);
 
-        assertThatThrownBy(() -> chatService.chatWithKnowledge("conv-1", "你好", "kb-100"))
+        Flux<String> flux = chatService.chatWithKnowledge("conv-1", "你好", "kb-100");
+        assertThatThrownBy(flux::blockLast)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("未配置可用的模型");
+    }
+
+    @Test
+    void chatStreamShouldNotResolveClientUntilSubscribed() {
+        AiModelConfigResolver resolver = mock(AiModelConfigResolver.class);
+        DefaultAiChatService chatService = new DefaultAiChatService(
+                null, null, null, resolver, "Default System", false, 10000, null);
+
+        Flux<String> flux = chatService.chatStream("conv-1", "你好");
+
+        verifyNoInteractions(resolver);
+        assertThatThrownBy(flux::blockLast).isInstanceOf(IllegalStateException.class);
+        verify(resolver).resolve();
+    }
+
+    @Test
+    void chatWithSystemPromptShouldNotResolveClientUntilSubscribed() {
+        AiModelConfigResolver resolver = mock(AiModelConfigResolver.class);
+        DefaultAiChatService chatService = new DefaultAiChatService(
+                null, null, null, resolver, "Default System", false, 10000, null);
+
+        Flux<String> flux = chatService.chatWithSystemPrompt("conv-1", "sys", "你好");
+
+        verifyNoInteractions(resolver);
     }
 }

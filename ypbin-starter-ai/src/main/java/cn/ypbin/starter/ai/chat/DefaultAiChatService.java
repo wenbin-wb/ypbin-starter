@@ -474,15 +474,19 @@ public class DefaultAiChatService implements AiChatService {
     @Override
     public Flux<String> chatStream(String conversationId, String userMessage) {
         log.debug("[ypbin-ai] chatStream: conversationId={}", conversationId);
-        DynamicChatClient dynamic = resolveClient();
-        StreamResponseSpec responseSpec = dynamic.client().prompt()
-            .advisors(spec -> spec
-                .advisors(buildAdvisors())
-                .param(ChatMemory.CONVERSATION_ID, conversationId))
-            .user(userMessage)
-            .stream();
-        // 流式路径必须在终止（完成/异常/取消）时关闭传输层，调用方负责订阅
-        return trackUsage(responseSpec, conversationId, false).doFinally(signal -> dynamic.close());
+        // 资源创建绑定到订阅：未订阅（或订阅前异常）时不会创建并泄漏 OkHttp 客户端，
+        // 且 Flux.using 的清理在每个订阅终止（complete/error/cancel）时都会执行，可重复订阅
+        return Flux.using(this::resolveClient,
+            dynamic -> {
+                StreamResponseSpec responseSpec = dynamic.client().prompt()
+                    .advisors(spec -> spec
+                        .advisors(buildAdvisors())
+                        .param(ChatMemory.CONVERSATION_ID, conversationId))
+                    .user(userMessage)
+                    .stream();
+                return trackUsage(responseSpec, conversationId, false);
+            },
+            DynamicChatClient::close);
     }
 
     @Override
@@ -500,28 +504,34 @@ public class DefaultAiChatService implements AiChatService {
         var ragAdvisor = RetrievalAugmentationAdvisor.builder()
             .documentRetriever(retriever)
             .build();
-        DynamicChatClient dynamic = resolveClient();
-        StreamResponseSpec responseSpec = dynamic.client().prompt()
-            .advisors(spec -> spec
-                .advisors(memoryAdvisor(), ragAdvisor)
-                .param(ChatMemory.CONVERSATION_ID, conversationId))
-            .user(userMessage)
-            .stream();
-        return trackUsage(responseSpec, conversationId, false).doFinally(signal -> dynamic.close());
+        return Flux.using(this::resolveClient,
+            dynamic -> {
+                StreamResponseSpec responseSpec = dynamic.client().prompt()
+                    .advisors(spec -> spec
+                        .advisors(memoryAdvisor(), ragAdvisor)
+                        .param(ChatMemory.CONVERSATION_ID, conversationId))
+                    .user(userMessage)
+                    .stream();
+                return trackUsage(responseSpec, conversationId, false);
+            },
+            DynamicChatClient::close);
     }
 
     @Override
     public Flux<String> chatWithSystemPrompt(String conversationId, String systemPrompt, String userMessage) {
         log.debug("[ypbin-ai] chatWithSystemPrompt: conversationId={}", conversationId);
-        DynamicChatClient dynamic = resolveClient();
-        StreamResponseSpec responseSpec = dynamic.client().prompt()
-            .system(systemPrompt)
-            .advisors(spec -> spec
-                .advisors(buildAdvisors())
-                .param(ChatMemory.CONVERSATION_ID, conversationId))
-            .user(userMessage)
-            .stream();
-        return trackUsage(responseSpec, conversationId, false).doFinally(signal -> dynamic.close());
+        return Flux.using(this::resolveClient,
+            dynamic -> {
+                StreamResponseSpec responseSpec = dynamic.client().prompt()
+                    .system(systemPrompt)
+                    .advisors(spec -> spec
+                        .advisors(buildAdvisors())
+                        .param(ChatMemory.CONVERSATION_ID, conversationId))
+                    .user(userMessage)
+                    .stream();
+                return trackUsage(responseSpec, conversationId, false);
+            },
+            DynamicChatClient::close);
     }
 
     @Override

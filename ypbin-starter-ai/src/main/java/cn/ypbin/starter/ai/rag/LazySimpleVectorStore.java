@@ -64,6 +64,10 @@ public class LazySimpleVectorStore implements VectorStore, DisposableBean {
     @Nullable
     private volatile SimpleVectorStore delegate;
 
+    /** 内部构建的 embedding 传输层客户端；destroy 时关闭以释放 OkHttp 连接池与调度线程 */
+    @Nullable
+    private volatile SpringAiOpenAiHttpClient httpClient;
+
     public LazySimpleVectorStore(AiEmbeddingConfigResolver embeddingResolver, String storePath) {
         this(embeddingResolver, storePath, Duration.ofSeconds(60), 0);
     }
@@ -110,30 +114,37 @@ public class LazySimpleVectorStore implements VectorStore, DisposableBean {
             throw new IllegalStateException(
                 "未配置可用的向量化（embedding）模型：请在 AI 配置中新增 EMBEDDING 类型模型并设为默认");
         }
-        ClientOptions options = ClientOptions.builder()
-            .apiKey(info.apiKey())
-            .baseUrl(normalizeBaseUrl(info.baseUrl()))
-            .httpClient(SpringAiOpenAiHttpClient.builder()
-                .timeout(clientTimeout)
-                .build())
+        SpringAiOpenAiHttpClient client = SpringAiOpenAiHttpClient.builder()
+            .timeout(clientTimeout)
             .build();
-        OpenAIClient client = new OpenAIClientImpl(options);
-        OpenAiEmbeddingModel embeddingModel = OpenAiEmbeddingModel.builder()
-            .openAiClient(client)
-            .metadataMode(MetadataMode.EMBED)
-            .options(OpenAiEmbeddingOptions.builder().model(info.modelName()).build())
-            .build();
-        SimpleVectorStore store = SimpleVectorStore.builder(embeddingModel).build();
-        if (storePath != null && !storePath.isBlank()) {
-            File file = new File(storePath);
-            if (file.exists()) {
-                store.load(file);
-                log.debug("[ypbin-ai] SimpleVectorStore loaded from {}", storePath);
+        try {
+            ClientOptions options = ClientOptions.builder()
+                .apiKey(info.apiKey())
+                .baseUrl(normalizeBaseUrl(info.baseUrl()))
+                .httpClient(client)
+                .build();
+            OpenAIClient openAiClient = new OpenAIClientImpl(options);
+            OpenAiEmbeddingModel embeddingModel = OpenAiEmbeddingModel.builder()
+                .openAiClient(openAiClient)
+                .metadataMode(MetadataMode.EMBED)
+                .options(OpenAiEmbeddingOptions.builder().model(info.modelName()).build())
+                .build();
+            SimpleVectorStore store = SimpleVectorStore.builder(embeddingModel).build();
+            if (storePath != null && !storePath.isBlank()) {
+                File file = new File(storePath);
+                if (file.exists()) {
+                    store.load(file);
+                    log.debug("[ypbin-ai] SimpleVectorStore loaded from {}", storePath);
+                }
             }
+            this.httpClient = client;
+            log.debug("[ypbin-ai] LazySimpleVectorStore built: baseUrl={}, model={}",
+                info.baseUrl(), info.modelName());
+            return store;
+        } catch (RuntimeException ex) {
+            closeHttpClient(client);
+            throw ex;
         }
-        log.debug("[ypbin-ai] LazySimpleVectorStore built: baseUrl={}, model={}",
-            info.baseUrl(), info.modelName());
-        return store;
     }
 
     private static String normalizeBaseUrl(String baseUrl) {
@@ -161,8 +172,25 @@ public class LazySimpleVectorStore implements VectorStore, DisposableBean {
      */
     @Override
     public void destroy() {
-        persistCoordinator.flush();
-        persistCoordinator.close();
+        try {
+            persistCoordinator.flush();
+        } finally {
+            persistCoordinator.close();
+            closeHttpClient(httpClient);
+        }
+    }
+
+    private void closeHttpClient(@Nullable SpringAiOpenAiHttpClient client) {
+        if (client == null) {
+            return;
+        }
+        httpClient = null;
+        try {
+            client.close();
+        } catch (RuntimeException ex) {
+            // 关闭失败不影响已落盘的数据，但必须留痕
+            log.warn("[ypbin-ai] 关闭向量库 embedding 传输层客户端失败", ex);
+        }
     }
 
     @Override
@@ -174,11 +202,13 @@ public class LazySimpleVectorStore implements VectorStore, DisposableBean {
     @Override
     public void delete(List<String> idList) {
         delegate().delete(idList);
+        persist();
     }
 
     @Override
     public void delete(Filter.Expression filterExpression) {
         delegate().delete(filterExpression);
+        persist();
     }
 
     @Override
