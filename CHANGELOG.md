@@ -60,6 +60,11 @@
 - `ExcelUtils`（#191，P1）：sheetName 超 31 字符或含非法字符时 POI 抛 `IllegalArgumentException`
   （对外 500）；`= + - @` 开头的文本单元格存在公式注入。新增 `SheetNameAllocator` 与
   `FormulaInjectionCellWriteHandler`（只转义文本类型，数值/日期/公式不误伤）。
+- `DefaultAiChatService` / `LazySimpleVectorStore` / `PersistCoordinator`（#248，P1）：流式接口在
+  返回 `Flux` 前就构建 `DynamicChatClient`，未订阅时泄漏 OkHttp 客户端、重复订阅会在首次终止后被关闭；
+  改为 `Flux.using` 把客户端生命周期绑定到订阅。向量库 `delete` 未触发落盘（重启后文档复活）、
+  `destroy()` 未关闭内部 embedding HTTP 客户端；落盘协调器 `flush()` 不等待进行中的写盘、`close()` 用
+  `shutdownNow()` 中断写盘导致停机丢数据。补齐落盘与优雅关停（`shutdown` + `awaitTermination` 兜底）。
 
 **安全与登录**
 

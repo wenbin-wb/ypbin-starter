@@ -26,6 +26,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -60,6 +61,9 @@ final class PersistCoordinator {
     /** 临时文件后缀：与目标同目录，保证 ATOMIC_MOVE 在同一文件系统内生效 */
     private static final String TEMP_SUFFIX = ".tmp";
 
+    /** close 等待调度器结束的上限（毫秒），超时后兜底 shutdownNow */
+    private static final long CLOSE_TIMEOUT_MILLIS = 5_000;
+
     private final String storePath;
 
     /** 实际写入逻辑（由调用方提供，如 {@code delegate.save(file)}） */
@@ -71,8 +75,11 @@ final class PersistCoordinator {
     /** 是否有待落盘的变更 */
     private final AtomicBoolean dirty = new AtomicBoolean(false);
 
-    /** 是否已有线程在落盘（单飞标志） */
-    private final AtomicBoolean persisting = new AtomicBoolean(false);
+    /**
+     * 落盘互斥：保证同一时刻只有一个线程写文件；flush 阻塞等待写盘结束后再补写，
+     * 避免「flush 看到单飞标志被占直接返回 → close 打断写盘 → 丢数据」。
+     */
+    private final ReentrantLock drainLock = new ReentrantLock();
 
     /** 防抖调度器（懒创建，daemon 线程不阻塞 JVM 退出） */
     @Nullable
@@ -115,6 +122,9 @@ final class PersistCoordinator {
 
     /**
      * 强制把当前脏数据落盘并等待完成（用于正常关闭、或调用方需要明确持久化点时）。
+     *
+     * <p>先取消待执行的防抖任务，再阻塞等待正在进行的落盘（{@link #drainLock}）结束后补写一轮，
+     * 保证返回时磁盘文件已包含全部此前变更。</p>
      */
     void flush() {
         if (!enabled()) {
@@ -125,17 +135,41 @@ final class PersistCoordinator {
             pending.cancel(false);
             pendingFlush = null;
         }
-        drain();
+        drainLock.lock();
+        try {
+            do {
+                dirty.set(false);
+                write();
+            } while (dirty.get());
+        } finally {
+            drainLock.unlock();
+        }
+        if (dirty.get()) {
+            flush();
+        }
     }
 
     /**
-     * 释放调度器（幂等）。
+     * 释放调度器（幂等）：先落盘并等待完成，再优雅关闭调度器；超时后兜底 shutdownNow。
      */
     void close() {
-        ScheduledExecutorService current = scheduler;
-        if (current != null) {
-            current.shutdownNow();
+        flush();
+        ScheduledExecutorService current;
+        synchronized (this) {
+            current = scheduler;
             scheduler = null;
+        }
+        if (current == null) {
+            return;
+        }
+        current.shutdown();
+        try {
+            if (!current.awaitTermination(CLOSE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
+                current.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            current.shutdownNow();
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -144,10 +178,12 @@ final class PersistCoordinator {
     }
 
     /**
-     * 立即合并落盘：单飞 + 循环复查脏标记 + 释放标志后复查，保证不丢最终状态。
+     * 立即合并落盘：单飞 + 循环复查脏标记 + 解锁后复查，保证不丢最终状态。
+     *
+     * <p>放弃锁（已有写线程）由调用方已置位的脏标记交给持锁线程在循环中处理；</p>
      */
     private void drain() {
-        if (!persisting.compareAndSet(false, true)) {
+        if (!drainLock.tryLock()) {
             // 已有线程在落盘：它会观察到本次脏标记并处理，直接返回
             return;
         }
@@ -158,9 +194,9 @@ final class PersistCoordinator {
                 write();
             } while (dirty.get());
         } finally {
-            persisting.set(false);
+            drainLock.unlock();
         }
-        // 关闭竞态窗口：检查脏标记为 false 之后、释放单飞标志之前若有新变更，这里复查重试，
+        // 关闭竞态窗口：检查脏标记为 false 之后、释放锁之前若有新变更，这里复查重试，
         // 保证「最后一次变更一定落盘」——这是「合并」与「丢数据」的分界线
         if (dirty.get()) {
             drain();
