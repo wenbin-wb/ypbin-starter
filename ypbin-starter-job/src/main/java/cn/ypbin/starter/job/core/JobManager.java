@@ -261,7 +261,7 @@ public class JobManager {
                     submit(definition, false, triggerTime != null ? triggerTime : clock.instant());
                 }
             };
-            future = scheduleCron(definition, task, plannedTriggerTime);
+            future = scheduleCron(cron, task, plannedTriggerTime);
         } else {
             // 固定频率：按 epochSecond / fixedRateSeconds 分桶，同频率下相邻两次触发必落不同桶
             Supplier<Instant> triggerTimes = triggerTimes(definition);
@@ -330,9 +330,9 @@ public class JobManager {
     }
 
     @Nullable
-    private ScheduledFuture<?> scheduleCron(JobDefinition definition, Runnable task,
+    private ScheduledFuture<?> scheduleCron(String cron, Runnable task,
             AtomicReference<Instant> plannedTriggerTime) {
-        CronTrigger cronTrigger = new CronTrigger(definition.getCron(), clock.getZone());
+        CronTrigger cronTrigger = new CronTrigger(cron, clock.getZone());
         Trigger recordingTrigger = triggerContext -> {
             Instant next = cronTrigger.nextExecution(triggerContext);
             plannedTriggerTime.set(next);
