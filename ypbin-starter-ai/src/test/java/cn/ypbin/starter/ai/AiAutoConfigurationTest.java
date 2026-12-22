@@ -130,4 +130,34 @@ class AiAutoConfigurationTest {
             assertThat(ctx).hasSingleBean(AiChatService.class);
         });
     }
+
+    /** 伞开关关闭时，AiToolAutoConfiguration 不应注册 ToolCallbackProvider。 */
+    @Test
+    void toolAutoConfigurationNotLoadedWhenAiEnabledFalse() {
+        new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(
+                AiMemoryAutoConfiguration.class,
+                AiChatAutoConfiguration.class,
+                AiRagAutoConfiguration.class,
+                cn.ypbin.starter.ai.autoconfigure.tool.AiToolAutoConfiguration.class
+            ))
+            .withPropertyValues("ypbin.ai.enabled=false")
+            .run(ctx -> {
+                assertThat(ctx).hasNotFailed();
+                assertThat(ctx).doesNotHaveBean("toolCallbackProvider");
+            });
+    }
+
+    /** AiVectorStoreAutoConfiguration 单独导入时必须绑定 AiProperties（防止与其他 AI 配置隔离时属性不可用）。 */
+    @Test
+    void aiVectorStoreAutoConfigurationBindsAiProperties() {
+        new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(AiVectorStoreAutoConfiguration.class))
+            .withPropertyValues("ypbin.ai.rag.enabled=true")
+            .run(ctx -> {
+                // 因缺少 AiEmbeddingConfigResolver 失败，但错误须来自扩展点缺失而非 AiProperties 未绑定
+                assertThat(ctx).hasFailed();
+                assertThat(ctx.getStartupFailure()).hasStackTraceContaining("AiEmbeddingConfigResolver");
+            });
+    }
 }

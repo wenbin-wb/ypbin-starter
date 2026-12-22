@@ -107,6 +107,21 @@ class XxlJobAutoConfigurationTest {
         assertThat(readPrivateField(executor, "logPath")).isEqualTo("/tmp/xxl-log");
     }
 
+    @Test
+    void glueEnabledTrueBoundCorrectly() {
+        XxlJobProperties properties = new XxlJobProperties();
+        properties.setEnabled(true);
+        properties.setAdminAddresses("http://localhost:8080/xxl-job-admin");
+        properties.setAccessToken("tok");
+        properties.setAppname("ypbin-system");
+        properties.setGlueEnabled(true);
+
+        XxlJobAutoConfiguration auto = new XxlJobAutoConfiguration();
+        XxlJobSpringExecutor executor = auto.xxlJobExecutor(properties);
+
+        assertThat(executor.getGlueEnabled()).isTrue();
+    }
+
     /**
      * 未配置 log-path 时必须让 xxl-job-core 的默认值生效：3.5.0 的
      * {@code XxlJobFileAppender#initLogPath} 对空路径直接抛错，装配期若把 null 回填给执行器，

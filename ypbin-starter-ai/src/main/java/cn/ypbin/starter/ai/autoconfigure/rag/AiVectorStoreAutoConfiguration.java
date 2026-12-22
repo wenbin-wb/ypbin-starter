@@ -48,7 +48,7 @@ import org.springframework.context.annotation.Bean;
 @ConditionalOnClass(VectorStore.class)
 @ConditionalOnProperty(prefix = AiRagProperties.PREFIX, name = "enabled", havingValue = "true")
 @ConditionalOnProperty(prefix = AiProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
-@EnableConfigurationProperties(AiRagProperties.class)
+@EnableConfigurationProperties({AiRagProperties.class, AiProperties.class})
 public class AiVectorStoreAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(AiVectorStoreAutoConfiguration.class);
