@@ -71,6 +71,7 @@ class BlocklistMatcherTest {
         assertThat(match(rules, "203.0.113.1", "", "/system/%252finternal/keys")).isPresent();
         assertThat(match(rules, "203.0.113.1", "", "/system/%2e%2e/system/internal/keys")).isPresent();
         assertThat(match(rules, "203.0.113.1", "", "/system/../system/internal/keys")).isPresent();
+        assertThat(match(rules, "203.0.113.1", "", "/system/internal;x=1/keys")).isPresent();
         assertThat(match(rules, "203.0.113.1", "", "/system/internalized")).isEmpty();
     }
 

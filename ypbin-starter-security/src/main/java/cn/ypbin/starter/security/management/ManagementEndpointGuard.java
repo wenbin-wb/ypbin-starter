@@ -18,6 +18,7 @@ package cn.ypbin.starter.security.management;
 import cn.ypbin.starter.core.exception.GlobalErrorCode;
 import cn.ypbin.starter.core.model.R;
 import cn.ypbin.starter.core.util.LogSanitizer;
+import cn.ypbin.starter.core.util.PathNormalizer;
 import cn.ypbin.starter.security.core.PermissionProvider;
 import cn.ypbin.starter.security.core.UserContext;
 import cn.ypbin.starter.security.satoken.StpPermissionAdapter;
@@ -93,7 +94,14 @@ public class ManagementEndpointGuard extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
         FilterChain filterChain) throws ServletException, IOException {
-        String path = servletPath(request);
+        String path = normalizedPath(request);
+        if (path == null) {
+            // 含编码分隔符/非法百分号编码的路径无法可靠判定，直接拒绝（fail-closed）
+            log.warn("[ypbin-starter] 请求路径无法归一化（疑似编码分隔符/畸形编码），管理端点守卫拒绝：{}",
+                LogSanitizer.sanitize(request.getRequestURI()));
+            writeForbidden(response);
+            return;
+        }
         if (!isManagementPath(path) || isPublicPath(path)) {
             filterChain.doFilter(request, response);
             return;
@@ -108,18 +116,22 @@ public class ManagementEndpointGuard extends OncePerRequestFilter {
     }
 
     /**
-     * 取去除 contextPath 后的请求路径（守卫按部署路径匹配，与应用挂在根路径或子路径无关）。
+     * 取去除 contextPath 后、严格归一化的请求路径（解码、剥离矩阵参数、消解点段）。
+     *
+     * <p>原始 URI 中的 {@code %61ctuator}、{@code actuator;x=1}、{@code ..%2f} 与下游容器解码后的
+     * 真实路由不一致，必须归一化后判定；无法可靠解释的畸形路径返回 {@code null}（调用方 fail-closed）。</p>
      *
      * @param request 当前请求
-     * @return 相对 contextPath 的路径（不以 contextPath 开头时原样返回）
+     * @return 相对 contextPath 的归一化路径；畸形/不可信时为 {@code null}
      */
-    private static String servletPath(HttpServletRequest request) {
+    @Nullable
+    private static String normalizedPath(HttpServletRequest request) {
         String contextPath = request.getContextPath();
         String uri = request.getRequestURI();
         if (StringUtils.hasText(contextPath) && uri.startsWith(contextPath)) {
-            return uri.substring(contextPath.length());
+            uri = uri.substring(contextPath.length());
         }
-        return uri;
+        return PathNormalizer.normalizeStrict(uri);
     }
 
     /**

@@ -17,6 +17,7 @@ package cn.ypbin.starter.sign.interceptor;
 
 import cn.ypbin.starter.core.exception.GlobalErrorCode;
 import cn.ypbin.starter.core.model.R;
+import cn.ypbin.starter.core.util.PathNormalizer;
 import cn.ypbin.starter.sign.annotation.ApiSign;
 import cn.ypbin.starter.sign.autoconfigure.SignProperties;
 import cn.ypbin.starter.sign.core.SignChecker;
@@ -118,11 +119,15 @@ public class SignInterceptor implements HandlerInterceptor {
         }
         String uri = request.getRequestURI();
         String contextPath = request.getContextPath();
-        if (contextPath != null && !contextPath.isBlank()) {
+        if (contextPath != null && !contextPath.isBlank() && uri.startsWith(contextPath)) {
             uri = uri.substring(contextPath.length());
         }
-        String finalUri = uri;
-        return skipPath.stream().anyMatch(p -> pathMatcher.match(p, finalUri));
+        String normalized = PathNormalizer.normalizeStrict(uri);
+        if (normalized == null) {
+            // 不可信路径不得命中跳过规则，按需要验签处理（fail-closed）
+            return false;
+        }
+        return skipPath.stream().anyMatch(p -> pathMatcher.match(p, normalized));
     }
 
     private void writeFail(HttpServletResponse response, GlobalErrorCode errorCode, String message) throws Exception {

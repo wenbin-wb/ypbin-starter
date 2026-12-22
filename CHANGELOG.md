@@ -101,6 +101,12 @@
   在切点命中却解析不到注解时由静默放行改为 fail-closed（分别抛 `BusinessException(FORBIDDEN)`
   与 `LicenseException(LICENSE_MISSING)`）；`@DataPermission(ignore = true)` 执行期间暂停外层
   数据权限上下文并在退出后恢复，嵌套忽略不再失效。
+- 路径归一化（#247，P1 安全）：新增 `PathNormalizer` 统一解码、剥离矩阵参数、反斜杠折叠与点段消解；
+  `ManagementEndpointGuard` 用严格归一化判定管理端点（`/%61ctuator/env`、`/actuator;x=1/heapdump` 不再绕过），
+  `SignInterceptor` 的 GLOBAL `skip-path` 与 `XssFilter` 的排除规则同样基于归一化路径匹配，不可信路径
+  （编码分隔符/非法百分号编码）按 fail-closed 不命中白名单/排除规则；`BlocklistMatcher` 复用同一实现并
+  补上矩阵参数剥离。网关入口清洗默认追加 `X-Gateway-Signed` / `X-Internal-Token`，并包含自定义
+  `trustedSourceHeader`（认证后由网关重写，客户端伪造头不再透传）。
 
 **Web 与国际化**
 

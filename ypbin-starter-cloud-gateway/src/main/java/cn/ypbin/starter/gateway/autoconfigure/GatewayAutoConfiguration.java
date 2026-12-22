@@ -31,6 +31,8 @@ import cn.ypbin.starter.gateway.filter.RequestIdGlobalFilter;
 import cn.ypbin.starter.gateway.handler.GatewayExceptionHandler;
 import cn.ypbin.starter.gateway.ratelimit.AttributeRateLimitGlobalFilter;
 import cn.ypbin.starter.gateway.ratelimit.RateLimitProperties;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
@@ -79,7 +81,18 @@ public class GatewayAutoConfiguration {
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = GatewayProperties.HeaderSanitize.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
     public HeaderSanitizeGlobalFilter headerSanitizeGlobalFilter(GatewayProperties properties) {
-        return new HeaderSanitizeGlobalFilter(properties.getHeaderSanitize().getHeaders());
+        List<String> headers = new ArrayList<>(properties.getHeaderSanitize().getHeaders());
+        // 内部凭证头必须始终清洗（即使宿主覆盖了 header-sanitize.headers 清单遗漏了它）
+        if (headers.stream().noneMatch("X-Internal-Token"::equalsIgnoreCase)) {
+            headers.add("X-Internal-Token");
+        }
+        // 自定义 trustedSourceHeader 也必须纳入清洗：身份头签名标记由网关在认证后重写，客户端不得自带
+        String trustedSourceHeader = properties.getAuth().getTrustedSourceHeader();
+        if (trustedSourceHeader != null && !trustedSourceHeader.isBlank()
+            && headers.stream().noneMatch(trustedSourceHeader::equalsIgnoreCase)) {
+            headers.add(trustedSourceHeader);
+        }
+        return new HeaderSanitizeGlobalFilter(headers);
     }
 
     @Bean

@@ -182,9 +182,10 @@ public class GatewayProperties {
         /** 是否清洗客户端传入的身份类请求头，默认开启 */
         private boolean enabled = true;
 
-        /** 客户端不可直接传入、需由可信网关签发的请求头 */
+        /** 客户端不可直接传入、需由可信网关签发/重写的请求头 */
         private List<String> headers = new ArrayList<>(List.of(
-            "X-User-Id", "X-User-Name", "X-Tenant-Id", "X-Dept-Id", "X-Roles"));
+            "X-User-Id", "X-User-Name", "X-Tenant-Id", "X-Dept-Id", "X-Roles",
+            "X-Gateway-Signed", "X-Internal-Token"));
 
         public boolean isEnabled() {
             return enabled;

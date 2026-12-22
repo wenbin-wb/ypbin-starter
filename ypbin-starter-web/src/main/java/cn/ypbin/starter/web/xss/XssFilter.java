@@ -15,6 +15,7 @@
  */
 package cn.ypbin.starter.web.xss;
 
+import cn.ypbin.starter.core.util.PathNormalizer;
 import cn.ypbin.starter.web.util.WebRequestUtils;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -61,10 +62,14 @@ public class XssFilter extends OncePerRequestFilter {
         if (excludes == null || excludes.isEmpty()) {
             return false;
         }
-        // 用剥离 context-path 后的路径匹配：否则设置了 server.servlet.context-path 时排除规则全部失配
-        String uri = WebRequestUtils.pathWithoutContext(request);
+        // 用剥离 context-path 后的路径匹配：否则设置了 server.servlet.context-path 时排除规则全部失配。
+        // 先严格归一化：%61、矩阵参数、.. 与下游容器解码后的真实路由一致，才判定排除；畸形路径按不排除处理
+        String normalized = PathNormalizer.normalizeStrict(WebRequestUtils.pathWithoutContext(request));
+        if (normalized == null) {
+            return false;
+        }
         for (String pattern : excludes) {
-            if (pathMatcher.match(pattern, uri)) {
+            if (pathMatcher.match(pattern, normalized)) {
                 return true;
             }
         }

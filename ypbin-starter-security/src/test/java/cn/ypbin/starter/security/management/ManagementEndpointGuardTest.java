@@ -138,6 +138,31 @@ class ManagementEndpointGuardTest {
     }
 
     @Test
+    @DisplayName("编码/矩阵参数路径必须归一化后判定：%61ctuator、actuator;x=1 不得绕过权限")
+    void encodedAndMatrixPathsCannotBypassGuard() throws ServletException, IOException {
+        for (String path : new String[] {"/%61ctuator/env", "/actuator;x=1/heapdump"}) {
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            AtomicBoolean chainInvoked = new AtomicBoolean(false);
+            guard(REQUIRED).doFilter(request(path), response, (req, res) -> chainInvoked.set(true));
+
+            assertThat(chainInvoked).as("%s 应被拦截", path).isFalse();
+            assertThat(response.getContentAsString()).contains("\"code\":403");
+        }
+    }
+
+    @Test
+    @DisplayName("编码分隔符/畸形路径直接拒绝（fail-closed）")
+    void encodedSeparatorPathIsRejected() throws ServletException, IOException {
+        MockHttpServletRequest request = request("/actuator/health/..%2fenv");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean chainInvoked = new AtomicBoolean(false);
+        guard(REQUIRED).doFilter(request, response, (req, res) -> chainInvoked.set(true));
+
+        assertThat(chainInvoked).isFalse();
+        assertThat(response.getContentAsString()).contains("\"code\":403");
+    }
+
+    @Test
     @DisplayName("平台超管约定（*:*:*）放行管理端点")
     void superAdminWildcardPasses() throws ServletException, IOException {
         IdentityContext.setLoginUser(loginUser(3L));

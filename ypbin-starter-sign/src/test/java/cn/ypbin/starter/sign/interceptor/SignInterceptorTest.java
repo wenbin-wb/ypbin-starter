@@ -73,6 +73,42 @@ class SignInterceptorTest {
     }
 
     @Test
+    void skipPathTraversalCannotBypassSignature() throws Exception {
+        SignChecker checker = mock(SignChecker.class);
+        when(checker.check(any())).thenReturn(SignResult.fail("缺少签名参数", SignFailure.UNAUTHORIZED));
+        SignProperties properties = new SignProperties();
+        properties.setMode(SignProperties.Mode.GLOBAL);
+        properties.setSkipPath(java.util.List.of("/public/**"));
+        SignInterceptor interceptor = new SignInterceptor(properties, checker, MAPPER);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRequestURI("/public/../api/pay");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        boolean handled = interceptor.preHandle(request, response, new Object());
+
+        assertThat(handled).isFalse();
+        assertThat(bodyCode(response)).isEqualTo(401);
+    }
+
+    @Test
+    void encodedSeparatorPathCannotHitSkipPath() throws Exception {
+        SignChecker checker = mock(SignChecker.class);
+        when(checker.check(any())).thenReturn(SignResult.fail("缺少签名参数", SignFailure.UNAUTHORIZED));
+        SignProperties properties = new SignProperties();
+        properties.setMode(SignProperties.Mode.GLOBAL);
+        properties.setSkipPath(java.util.List.of("/public/**"));
+        SignInterceptor interceptor = new SignInterceptor(properties, checker, MAPPER);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRequestURI("/public/%2e%2e/api/pay");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        boolean handled = interceptor.preHandle(request, response, new Object());
+
+        assertThat(handled).isFalse();
+        assertThat(bodyCode(response)).isEqualTo(401);
+    }
+
+    @Test
     void successfulCheckShouldPassThrough() throws Exception {
         SignInterceptor interceptor = interceptorFor(SignResult.ok("app-1"));
         MockHttpServletResponse response = new MockHttpServletResponse();
