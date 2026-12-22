@@ -278,7 +278,7 @@ public class RedisCacheService implements CacheService {
         }
 
         @Override
-        @SuppressWarnings("unchecked")
+        @SuppressWarnings({"unchecked", "NullAway"})
         public <K1, V1> Object execute(RedisOperations<K1, V1> operations) {
             ValueOperations<K1, V1> valueOps = operations.opsForValue();
             for (K key : keys) {
@@ -309,7 +309,7 @@ public class RedisCacheService implements CacheService {
         }
 
         @Override
-        @SuppressWarnings("unchecked")
+        @SuppressWarnings({"unchecked", "NullAway"})
         public <K1, V1> Object execute(RedisOperations<K1, V1> operations) {
             ValueOperations<K1, V1> valueOps = operations.opsForValue();
             for (Map.Entry<K, T> entry : entries) {
