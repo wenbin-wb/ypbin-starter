@@ -37,6 +37,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.DependsOn;
 
 /**
  * MQTT 自动配置。
@@ -145,8 +146,8 @@ public class MqttAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public MqttPublisher mqttPublisher(IMqttClient client, MqttConnectionInitializer connectionInitializer,
-            MqttProperties properties) {
+    @DependsOn("mqttConnectionInitializer")
+    public MqttPublisher mqttPublisher(IMqttClient client, MqttProperties properties) {
         return new MqttPublisher(client, properties.getDefaultQos());
     }
 
@@ -187,9 +188,9 @@ public class MqttAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
+    @DependsOn("mqttConnectionInitializer")
     public MqttMessageHandlerRegistrar mqttMessageHandlerRegistrar(MqttSubscriber subscriber,
-            MqttConnectionInitializer connectionInitializer, List<MqttMessageHandler> handlers,
-            MqttProperties properties) {
+            List<MqttMessageHandler> handlers, MqttProperties properties) {
         return new MqttMessageHandlerRegistrar(subscriber, handlers, properties.getDefaultQos());
     }
 
