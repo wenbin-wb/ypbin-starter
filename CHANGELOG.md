@@ -155,6 +155,12 @@
 - `SentinelReactiveAutoConfiguration`（#225，P2）：WebFlux（网关）环境从未注册 `BlockRequestHandler`，
   熔断响应为 `429 text/plain`，违反 `CONTRACT.md §2.1`。新增 `RBlockRequestHandler`（HTTP 200 +
   `application/json` + `R.fail(429, ...)`），与 Servlet 侧 `RBlockExceptionHandler` 同口径。
+- 架构门禁与诊断 / 脚手架（#251，P2）：`LayeringRulesTest` 的 L3 包补全 `gateway/loadbalancer/nacos/
+  observability/sentinel`；`architecture-tests` 新增 `ypbin-starter-iot`（与 `ypbin-starter-test`）依赖，
+  新增「根 pom 顶层 modules 必须被架构测试依赖覆盖」门禁；Windows 下 `/target/` 过滤先统一分隔符。
+  `StarterDiagnosticEndpoint` 区分 `declaredAutoConfigurations` 与基于 `ConditionEvaluationReport` 的
+  `activeAutoConfigurations`，扫描异常记录完整堆栈。worker 模板 `glue-enabled` 默认注释改为 `false`；
+  `ypbin-init.mjs` 校验 CHANGELOG 版本已在 Maven Central 发布（或用 `--starter-version` 显式覆盖）。
 
 ### 变更（可见行为）
 

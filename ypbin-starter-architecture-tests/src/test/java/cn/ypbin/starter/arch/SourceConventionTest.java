@@ -79,7 +79,7 @@ class SourceConventionTest {
                 .filter(Files::isRegularFile)
                 .filter(path -> path.toString().endsWith(".java"))
                 .filter(path -> path.toString().replace('\\', '/').contains("/src/main/java/"))
-                .filter(path -> !path.toString().contains("/target/"))
+                .filter(path -> !path.toString().replace('\\', '/').contains("/target/"))
                 .toList();
         }
     }
@@ -351,7 +351,7 @@ class SourceConventionTest {
             for (Path file : stream
                 .filter(Files::isRegularFile)
                 .filter(path -> path.getFileName().toString().equals("spring.factories"))
-                .filter(path -> !path.toString().contains("/target/"))
+                .filter(path -> !path.toString().replace('\\', '/').contains("/target/"))
                 .toList()) {
                 String content = Files.readString(file, StandardCharsets.UTF_8);
                 if (content.contains(LEGACY_EP_KEY)) {

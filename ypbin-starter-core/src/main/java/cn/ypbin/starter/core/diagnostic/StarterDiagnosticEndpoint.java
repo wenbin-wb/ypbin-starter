@@ -35,7 +35,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringBootVersion;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.actuate.endpoint.annotation.ReadOperation;
+import org.springframework.boot.autoconfigure.condition.ConditionEvaluationReport;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.util.ClassUtils;
 
 /**
@@ -77,9 +79,12 @@ public class StarterDiagnosticEndpoint {
         info.put("javaVersion", System.getProperty("java.version"));
         info.put("springBootVersion", SpringBootVersion.getVersion());
 
-        List<String> autoConfigs = resolveAutoConfigurations();
-        info.put("activeAutoConfigurations", autoConfigs);
-        info.put("activeConfigurationCount", autoConfigs.size());
+        List<String> declaredConfigs = resolveDeclaredAutoConfigurations();
+        List<String> activeConfigs = resolveActiveAutoConfigurations();
+        info.put("declaredAutoConfigurations", declaredConfigs);
+        info.put("declaredConfigurationCount", declaredConfigs.size());
+        info.put("activeAutoConfigurations", activeConfigs);
+        info.put("activeConfigurationCount", activeConfigs.size());
         info.put("features", probeFeatures());
 
         return info;
@@ -125,7 +130,10 @@ public class StarterDiagnosticEndpoint {
         }
     }
 
-    private List<String> resolveAutoConfigurations() {
+    /**
+     * 扫描 classpath 中声明的 starter 自动配置（仅代表「声明」，不代表条件匹配已激活）。
+     */
+    private List<String> resolveDeclaredAutoConfigurations() {
         TreeSet<String> configs = new TreeSet<>();
         try {
             ClassLoader classLoader = applicationContext != null ? applicationContext.getClassLoader() : null;
@@ -148,10 +156,28 @@ public class StarterDiagnosticEndpoint {
                     }
                 }
             }
-        } catch (Exception ignored) {
-            // 容错降级返回已有结果
+        } catch (Exception e) {
+            log.warn("[ypbin-starter] 扫描 AutoConfiguration.imports 失败，declared 列表可能不完整", e);
         }
         return new ArrayList<>(configs);
+    }
+
+    /**
+     * 从 Boot 的 {@link ConditionEvaluationReport} 读取条件全匹配的真正 active 自动配置
+     * （与 {@link StarterStartupSummary} 同口径；classpath 声明但被条件禁用的不计入）。
+     */
+    private List<String> resolveActiveAutoConfigurations() {
+        try {
+            if (applicationContext instanceof ConfigurableApplicationContext configurable) {
+                ConditionEvaluationReport report = ConditionEvaluationReport.find(configurable.getBeanFactory());
+                if (report != null) {
+                    return new ArrayList<>(StarterStartupSummary.positiveAutoConfigurations(report));
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("[ypbin-starter] 读取 ConditionEvaluationReport 失败，activeAutoConfigurations 按空处理", e);
+        }
+        return new ArrayList<>();
     }
 
     private Map<String, Object> probeFeatures() {
