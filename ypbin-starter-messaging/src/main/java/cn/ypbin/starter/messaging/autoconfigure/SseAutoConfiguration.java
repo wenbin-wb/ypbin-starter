@@ -296,6 +296,7 @@ public class SseAutoConfiguration {
      * @return 回填结果占位 Bean（仅为让本方法被容器执行）
      */
     @Bean
+    @ConditionalOnMissingBean
     SseEventStoreWiring sseEventStoreWiring(SseEmitterManager sseEmitterManager,
                                             ObjectProvider<SseEventStore> sseEventStores) {
         return new SseEventStoreWiring(sseEmitterManager, sseEventStores.getIfAvailable());
