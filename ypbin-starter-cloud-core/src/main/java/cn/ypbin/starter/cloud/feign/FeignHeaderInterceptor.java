@@ -18,6 +18,8 @@ package cn.ypbin.starter.cloud.feign;
 import feign.RequestInterceptor;
 import feign.RequestTemplate;
 import jakarta.servlet.http.HttpServletRequest;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -245,7 +247,12 @@ public class FeignHeaderInterceptor implements RequestInterceptor {
             return true;
         }
         String actual = request.getHeader(trustedSourceHeader);
-        return hasText(actual) && trustedSourceToken.equals(actual.trim());
+        if (!hasText(actual)) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+            trustedSourceToken.getBytes(StandardCharsets.UTF_8),
+            actual.trim().getBytes(StandardCharsets.UTF_8));
     }
 
     private static boolean hasText(String value) {
