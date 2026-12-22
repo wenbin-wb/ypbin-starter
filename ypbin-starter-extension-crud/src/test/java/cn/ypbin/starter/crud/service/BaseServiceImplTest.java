@@ -133,4 +133,28 @@ class BaseServiceImplTest {
         PageResult<Demo> result = service.page(query);
         assertThat(result.getItems()).isEmpty();
     }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void checkUniqueShouldPassWhenNoDuplicate() throws Exception {
+        DemoService service = new DemoService();
+        BaseMapper<Demo> mapper = mock(BaseMapper.class);
+        when(mapper.selectCount(any())).thenReturn(0L);
+        injectBaseMapper(service, mapper);
+
+        service.checkUnique(Demo::getName, "unique-value", null, "名称已存在");
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void checkUniqueShouldThrowWhenDuplicate() throws Exception {
+        DemoService service = new DemoService();
+        BaseMapper<Demo> mapper = mock(BaseMapper.class);
+        when(mapper.selectCount(any())).thenReturn(1L);
+        injectBaseMapper(service, mapper);
+
+        assertThatThrownBy(() -> service.checkUnique(Demo::getName, "duplicated-value", null, "名称已存在"))
+            .isInstanceOf(cn.ypbin.starter.core.exception.BusinessException.class)
+            .hasMessageContaining("名称已存在");
+    }
 }

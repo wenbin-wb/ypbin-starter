@@ -17,6 +17,8 @@ package cn.ypbin.starter.data.autoconfigure;
 
 import cn.ypbin.starter.data.core.AuditorProvider;
 import cn.ypbin.starter.data.core.InnerInterceptorProvider;
+import cn.ypbin.starter.data.core.SlowSqlInterceptor;
+import cn.ypbin.starter.data.core.TransactionAfterCommit;
 import cn.ypbin.starter.data.crypto.AesFieldEncryptor;
 import cn.ypbin.starter.data.crypto.FieldEncryptor;
 import cn.ypbin.starter.data.crypto.FieldEncryptorHolder;
@@ -26,8 +28,11 @@ import cn.ypbin.starter.data.handler.DefaultMetaObjectHandler;
 import com.baomidou.mybatisplus.autoconfigure.ConfigurationCustomizer;
 import com.baomidou.mybatisplus.core.handlers.MetaObjectHandler;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.BlockAttackInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.InnerInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -35,12 +40,14 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.AnnotationAwareOrderComparator;
 
 /**
@@ -89,6 +96,60 @@ public class DataAutoConfiguration {
     }
 
     /**
+     * 防全表更新/删除拦截器提供者。
+     *
+     * <p>利用 MyBatis-Plus 内置的 {@link BlockAttackInnerInterceptor}，在 UPDATE/DELETE 语句缺少
+     * WHERE 条件时抛出异常，防止误操作导致整表数据被覆盖或删除。</p>
+     *
+     * <p>order = {@link InnerInterceptorProvider#ORDER_BLOCK_ATTACK}：在多租户/数据权限（100/200）
+     * 追加条件之后执行，确保最终 SQL 已包含过滤条件。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "blockAttackInnerInterceptorProvider")
+    @ConditionalOnProperty(prefix = DataProperties.BlockAttack.PREFIX, name = "enabled",
+        havingValue = "true", matchIfMissing = true)
+    public InnerInterceptorProvider blockAttackInnerInterceptorProvider() {
+        return new InnerInterceptorProvider() {
+            @Override
+            public InnerInterceptor getInnerInterceptor() {
+                return new BlockAttackInnerInterceptor();
+            }
+
+            @Override
+            public int getOrder() {
+                return InnerInterceptorProvider.ORDER_BLOCK_ATTACK;
+            }
+        };
+    }
+
+    /**
+     * 乐观锁插件提供者。
+     *
+     * <p>利用 MyBatis-Plus 内置的 {@link OptimisticLockerInnerInterceptor}，在 UPDATE 时自动追加
+     * 版本号条件，若影响行数为 0 则抛异常，防止并发更新导致数据覆盖。</p>
+     *
+     * <p>order = {@link InnerInterceptorProvider#ORDER_OPTIMISTIC_LOCKER}：
+     * 在多租户/数据权限（100/200）之后、分页（1000）之前执行。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "optimisticLockerInnerInterceptorProvider")
+    @ConditionalOnProperty(prefix = DataProperties.OptimisticLocker.PREFIX, name = "enabled",
+        havingValue = "true", matchIfMissing = true)
+    public InnerInterceptorProvider optimisticLockerInnerInterceptorProvider() {
+        return new InnerInterceptorProvider() {
+            @Override
+            public InnerInterceptor getInnerInterceptor() {
+                return new OptimisticLockerInnerInterceptor();
+            }
+
+            @Override
+            public int getOrder() {
+                return InnerInterceptorProvider.ORDER_OPTIMISTIC_LOCKER;
+            }
+        };
+    }
+
+    /**
      * MyBatis-Plus 核心拦截器链：收集所有 {@link InnerInterceptorProvider}，按 order 升序装配。
      *
      * <p>顺序很关键：多租户 / 数据权限（小 order）必须先于分页（大 order）执行。</p>
@@ -104,6 +165,41 @@ public class DataAutoConfiguration {
         }
         log.debug("[ypbin-starter] mybatis-plus interceptor assembled with {} inner interceptor(s).", sorted.size());
         return interceptor;
+    }
+
+    /**
+     * 慢 SQL 审计拦截器 Bean。
+     *
+     * <p>慢 SQL 拦截器需包裹 {@code Executor#query/update} 以测量实际执行耗时，因此使用标准 MyBatis
+     * {@link org.apache.ibatis.plugin.Interceptor} 而非 {@link InnerInterceptor}（后者只有 before-hooks）。
+     * 通过 {@code ConfigurationCustomizer} 在容器启动时注册。若 MeterRegistry 在 classpath 上，
+     * 则由 {@link SlowSqlMicrometerConfiguration} 注入，实现 {@code ypbin.data.sql.slow} 指标上报。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = DataProperties.SlowSql.PREFIX, name = "enabled",
+        havingValue = "true", matchIfMissing = true)
+    public SlowSqlInterceptor slowSqlInterceptor(DataProperties properties) {
+        return new SlowSqlInterceptor(properties.getSlowSql().getThresholdMs());
+    }
+
+    /**
+     * 慢 SQL 拦截器 MyBatis 注册器：将 {@link SlowSqlInterceptor} 添加到 MyBatis Configuration。
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "slowSqlConfigurationCustomizer")
+    @ConditionalOnProperty(prefix = DataProperties.SlowSql.PREFIX, name = "enabled",
+        havingValue = "true", matchIfMissing = true)
+    public ConfigurationCustomizer slowSqlConfigurationCustomizer(
+            ObjectProvider<SlowSqlInterceptor> interceptorProvider, DataProperties properties) {
+        long thresholdMs = properties.getSlowSql().getThresholdMs();
+        return configuration -> {
+            SlowSqlInterceptor interceptor = interceptorProvider.getIfAvailable();
+            if (interceptor != null) {
+                configuration.addInterceptor(interceptor);
+                log.debug("[ypbin-starter] slow SQL interceptor registered with threshold={}ms", thresholdMs);
+            }
+        };
     }
 
     /**
@@ -218,6 +314,18 @@ public class DataAutoConfiguration {
     }
 
     /**
+     * 事务提交后执行工具。
+     *
+     * <p>在事务成功提交后执行副作用操作（如发消息、清缓存），避免 "消息先发出、事务随后回滚"
+     * 造成的数据不一致。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public TransactionAfterCommit transactionAfterCommit() {
+        return new TransactionAfterCommit();
+    }
+
+    /**
      * 兼容业务方自定义的 {@link FieldEncryptor} Bean：无论何种来源，都注入静态持有器。
      */
     @Bean
@@ -233,6 +341,35 @@ public class DataAutoConfiguration {
             FieldEncryptor encryptor = encryptorProvider.getIfAvailable();
             if (encryptor != null) {
                 FieldEncryptorHolder.setEncryptor(encryptor);
+            }
+        }
+    }
+
+    /**
+     * 慢 SQL 拦截器 Micrometer 集成：当 {@link MeterRegistry} 在 classpath 上时，
+     * 将其注入 {@link SlowSqlInterceptor} 以启用 {@code ypbin.data.sql.slow} 指标上报。
+     *
+     * <p>独立 {@code @Configuration} 类由 {@code @ConditionalOnClass} 守卫，确保
+     * micrometer 不在 classpath 时不加载该类（避免 {@link ClassNotFoundException} 或
+     * 因引用未知类型导致 Spring 容器创建失败）。</p>
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(MeterRegistry.class)
+    static class SlowSqlMicrometerConfiguration {
+
+        /**
+         * 将 MeterRegistry 注入慢 SQL 拦截器。
+         *
+         * <p>无 {@link SlowSqlInterceptor} Bean（已被禁用）或无 {@link MeterRegistry} Bean 时静默跳过。</p>
+         */
+        @Autowired
+        public void injectMeterRegistry(ObjectProvider<SlowSqlInterceptor> interceptorProvider,
+                ObjectProvider<MeterRegistry> registryProvider) {
+            SlowSqlInterceptor interceptor = interceptorProvider.getIfAvailable();
+            MeterRegistry registry = registryProvider.getIfAvailable();
+            if (interceptor != null && registry != null) {
+                interceptor.setMeterRegistry(registry);
+                log.debug("[ypbin-starter] MeterRegistry injected into SlowSqlInterceptor for metric reporting.");
             }
         }
     }

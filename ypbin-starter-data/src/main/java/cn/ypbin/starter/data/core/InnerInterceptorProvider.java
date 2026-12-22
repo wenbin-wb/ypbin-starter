@@ -40,6 +40,12 @@ public interface InnerInterceptorProvider extends Ordered {
     /** 数据权限拦截器建议 order */
     int ORDER_DATA_PERMISSION = 200;
 
+    /** 乐观锁拦截器建议 order（后于数据权限、先于防全表攻击与分页） */
+    int ORDER_OPTIMISTIC_LOCKER = 300;
+
+    /** 防全表更新/删除拦截器建议 order（后于租户/数据权限条件已附加，才能正确检查最终 SQL） */
+    int ORDER_BLOCK_ATTACK = 500;
+
     /**
      * 提供的内部拦截器。
      *

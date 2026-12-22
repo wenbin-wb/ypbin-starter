@@ -22,10 +22,15 @@ import cn.ypbin.starter.crud.model.PageResult;
 import cn.ypbin.starter.crud.service.BaseService;
 import cn.ypbin.starter.crud.support.CrudReflectSupport;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import java.io.Serializable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,6 +41,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -44,9 +50,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 /**
  * 标准 CRUD 控制器抽象类。
  *
- * <p>本类面向「接口形态稳定、业务逻辑较轻」的资源，提供 get/list/page/save/update/delete
- * 六个标准端点。复杂业务、非标准端点或需要精细编排鉴权的控制器，直接声明普通 Controller 即可，
- * 请求上下文读取用 {@code WebRequestUtils}，响应包装直接使用 {@link R} 静态工厂。</p>
+ * <p>本类面向「接口形态稳定、业务逻辑较轻」的资源，提供 get/list/page/save/update/delete/
+ * deleteBatch/updateStatus 八个标准端点。复杂业务、非标准端点或需要精细编排鉴权的控制器，
+ * 直接声明普通 Controller 即可，请求上下文读取用 {@code WebRequestUtils}，响应包装直接使用
+ * {@link R} 静态工厂。</p>
  *
  * <p>为规避 Over-Posting（过度提交）风险，接口层严格区分三类模型：</p>
  * <ul>
@@ -62,8 +69,10 @@ import org.springframework.web.bind.annotation.RequestBody;
  * <p>查询参数类型由泛型 {@code Q} 指定（{@link PageQuery} 或其携带过滤字段的子类），
  * 覆盖 {@link #buildQueryWrapper(PageQuery)} 返回查询条件即可按业务字段过滤。</p>
  *
- * <p><b>权限校验：</b>覆盖 {@link #permissionPrefix()} 返回权限前缀（如 {@code "system:user"}），六个端点即
+ * <p><b>权限校验：</b>覆盖 {@link #permissionPrefix()} 返回权限前缀（如 {@code "system:user"}），
+ * 六个标准端点（get/list/page/save/update/delete）及新增端点（deleteBatch/updateStatus）即
  * 自动按 {@code 前缀:list/add/edit/delete} 校验权限——一次声明、全端点覆盖，避免逐个端点挂注解时漏挂越权。
+ * deleteBatch 与 delete 共用 {@code delete} 动作；updateStatus 与 update/edit 共用 {@code edit} 动作。
  * 默认不校验（仅受全局登录拦截）；也可继续用 {@code @Override} + {@code @SaCheckPermission} 精细控制。</p>
  *
  * @param <T>    数据库实体类型
@@ -84,6 +93,9 @@ public abstract class CrudController<T, ID extends Serializable, REQ, RESP, Q ex
     private static final String ACTION_ADD = "add";
     private static final String ACTION_EDIT = "edit";
     private static final String ACTION_DELETE = "delete";
+
+    /** 批量删除单批上限：防止一次请求清空整表（与 {@link BatchDeleteBody} 的 {@code @Size} 同源） */
+    static final int BATCH_DELETE_MAX_SIZE = 200;
 
     private static final Logger log = LoggerFactory.getLogger(CrudController.class);
 
@@ -354,5 +366,138 @@ public abstract class CrudController<T, ID extends Serializable, REQ, RESP, Q ex
         RESP resp = CrudReflectSupport.instantiate(respType);
         BeanUtils.copyProperties(entity, resp);
         return resp;
+    }
+
+    /**
+     * 批量删除端点。
+     *
+     * <p>单批最多 {@value #BATCH_DELETE_MAX_SIZE} 条（由 {@link BatchDeleteBody} 上的
+     * {@code @Size} 校验），超过即校验失败；逐 ID 复用 {@link #checkOwnership} 归属校验。</p>
+     *
+     * @param body 批量删除请求体
+     */
+    @SuppressWarnings("unchecked")
+    @DeleteMapping("/batch")
+    public R<Void> deleteBatch(@Valid @RequestBody BatchDeleteBody body) {
+        checkPermission(ACTION_DELETE);
+        List<Long> ids = body.getIds();
+        for (Long id : ids) {
+            checkOwnership((ID) id, ACTION_DELETE);
+        }
+        beforeBatchDelete(ids);
+        if (!getBaseService().removeByIds(ids)) {
+            throw new BusinessException("批量删除失败，请稍后重试");
+        }
+        afterBatchDelete(ids);
+        return R.ok();
+    }
+
+    /**
+     * 状态切换端点。
+     *
+     * <p>使用 {@link Wrappers} 构造按主键列的更新条件，仅更新 {@code status} 字段，
+     * 避免整实体覆写带来的 Over-Posting 风险。</p>
+     *
+     * @param id   实体主键
+     * @param body 状态更新请求体
+     */
+    @PatchMapping("/{id}/status")
+    public R<Void> updateStatus(@PathVariable ID id, @Valid @RequestBody StatusUpdateBody body) {
+        checkPermission(ACTION_EDIT);
+        checkOwnership(id, ACTION_EDIT);
+        Integer status = body.getStatus();
+        if (status == null) {
+            // 非 Web 容器直调（无 @Valid 兜底）时的防御：缺失状态值显式失败而非写 null
+            throw new BusinessException("状态值不能为空");
+        }
+        beforeStatusChange(id, status);
+        boolean updated = getBaseService().update(
+            Wrappers.<T>update().set("status", status).eq("id", id));
+        if (!updated) {
+            throw new BusinessException("资源不存在或无权操作：" + id);
+        }
+        afterStatusChange(id, status);
+        return R.ok();
+    }
+
+    /**
+     * 批量删除前钩子。默认空实现，子类覆盖以插入前置校验逻辑。
+     *
+     * @param ids 待删除的 ID 列表
+     */
+    protected void beforeBatchDelete(List<Long> ids) {
+        // 默认不校验，按需覆盖
+    }
+
+    /**
+     * 批量删除后置钩子。默认空实现。
+     *
+     * @param ids 已删除的 ID 列表
+     */
+    protected void afterBatchDelete(List<Long> ids) {
+        // 默认不处理
+    }
+
+    /**
+     * 状态变更前置钩子。默认空实现。
+     *
+     * @param id     实体 ID
+     * @param status 新状态值
+     */
+    protected void beforeStatusChange(ID id, Integer status) {
+        // 默认不处理
+    }
+
+    /**
+     * 状态变更后置钩子。默认空实现。
+     *
+     * @param id     实体 ID
+     * @param status 新状态值
+     */
+    protected void afterStatusChange(ID id, Integer status) {
+        // 默认不处理
+    }
+
+    /**
+     * 批量删除请求体。
+     *
+     * @param ids 待删除的 ID 列表（单批最多 {@value #BATCH_DELETE_MAX_SIZE} 条）
+     */
+    public static class BatchDeleteBody {
+
+        /** 待删除 ID 列表；@NotEmpty 确保非空，@Size(max=200) 限制单批上限 */
+        @NotEmpty
+        @Size(max = BATCH_DELETE_MAX_SIZE, message = "单次批量删除不得超过 " + BATCH_DELETE_MAX_SIZE + " 条")
+        private List<Long> ids = new ArrayList<>();
+
+        public List<Long> getIds() {
+            return ids;
+        }
+
+        public void setIds(List<Long> ids) {
+            this.ids = ids;
+        }
+    }
+
+    /**
+     * 状态更新请求体。
+     *
+     * @param status 新状态值（如 {@link cn.ypbin.starter.data.core.EntityStatus#ENABLED} 的 {@code code}）
+     */
+    public static class StatusUpdateBody {
+
+        /** 新状态值；@NotNull 确保请求体必须携带该字段 */
+        @NotNull
+        @Nullable
+        private Integer status;
+
+        @Nullable
+        public Integer getStatus() {
+            return status;
+        }
+
+        public void setStatus(@Nullable Integer status) {
+            this.status = status;
+        }
     }
 }
