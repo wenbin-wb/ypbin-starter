@@ -199,6 +199,7 @@ public class MultiLevelCacheAutoConfiguration {
      * L1 只能等 {@code local-expire-seconds} 过期，脏读窗口等于 L1 TTL（issue #202 的真实触发条件）。</p>
      */
     @Bean
+    @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = MultiLevelCacheProperties.PREFIX, name = "invalidation-broadcast",
         havingValue = "true", matchIfMissing = true)
     public CacheInvalidationListenerRegistrar cacheInvalidationListenerRegistrar(ListableBeanFactory beanFactory,
