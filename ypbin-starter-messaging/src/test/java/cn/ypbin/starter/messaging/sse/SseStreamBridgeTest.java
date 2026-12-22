@@ -90,7 +90,9 @@ class SseStreamBridgeTest {
 
         // 既有实现是 emitter.send(token)，Spring 内部即 event().data(token)：
         // 帧片段必须逐字节相等，否则前端解析器行为改变（真实线上协议）
-        assertThat(emitter.fragments()).containsExactly("data:", "tok", "\n\n");
+        // Spring 7.1 起 SseEmitter.event().data(x) 生成的帧为 "data: "(冒号后带一个空格)；
+        // SSE 规范允许该空格（接收端会 strip 一个前导空格），故断言随之更新
+        assertThat(emitter.fragments()).containsExactly("data: ", "tok", "\n\n");
     }
 
     @Test
@@ -106,7 +108,7 @@ class SseStreamBridgeTest {
 
         assertThat(emitter.awaitCompletion()).as("出错后也必须结束响应，不能挂死").isTrue();
         assertThat(emitter.fragments()).as("错误帧必须是 event:error\\ndata:根因，且出现在 token 之后")
-            .containsSubsequence("data:", "部分", "\n\n", "event:error\ndata:", "对话出错：模型连接被重置", "\n\n");
+            .containsSubsequence("data: ", "部分", "\n\n", "event:error\ndata: ", "对话出错：模型连接被重置", "\n\n");
         assertThat(emitter.completed.get()).isTrue();
     }
 
@@ -128,7 +130,7 @@ class SseStreamBridgeTest {
         assertThat(emitter.awaitCompletion()).isTrue();
         assertThat(upstreamDisposed.get()).as("错误路径必须释放上游订阅").isTrue();
         assertThat(emitter.fragments())
-            .contains("event:error\ndata:", "对话出错：boom", "\n\n");
+            .contains("event:error\ndata: ", "对话出错：boom", "\n\n");
     }
 
     @Test
@@ -237,7 +239,7 @@ class SseStreamBridgeTest {
 
         assertThat(emitter.awaitCompletion()).isTrue();
         assertThat(emitter.fragments())
-            .containsSubsequence("event:stream-error\ndata:", "生成失败：限流", "\n\n");
+            .containsSubsequence("event:stream-error\ndata: ", "生成失败：限流", "\n\n");
     }
 
     @Test
@@ -266,7 +268,7 @@ class SseStreamBridgeTest {
 
             assertThat(emitter.awaitCompletion()).isTrue();
             assertThat(dropped).as("★ 错误信号无人消费：Reactor 走了 onErrorDropped 全局兜底").isEmpty();
-            assertThat(emitter.fragments()).as("错误帧仍按契约发出").contains("event:error\ndata:", "对话出错：上游故障");
+            assertThat(emitter.fragments()).as("错误帧仍按契约发出").contains("event:error\ndata: ", "对话出错：上游故障");
         } finally {
             Hooks.resetOnErrorDropped();
         }
@@ -304,7 +306,7 @@ class SseStreamBridgeTest {
             assertThat(emitter.awaitCompletion()).isTrue();
             assertThat(emitter.fragments())
                 .as("★ 上游重置连接不得被当成客户端断开：必须补发错误帧，否则客户端看到被截断却「正常结束」的流")
-                .containsSubsequence("event:error\ndata:", "对话出错：Connection reset", "\n\n");
+                .containsSubsequence("event:error\ndata: ", "对话出错：Connection reset", "\n\n");
             assertThat(logs.events(Level.ERROR)).as("上游真实故障必须有 ERROR 记录").isNotEmpty();
             assertThat(logs.events(Level.ERROR)).anySatisfy(event ->
                 assertThat(event.getThrowableProxy()).as("★ 必须保留完整堆栈，不得只留 message").isNotNull());
@@ -339,7 +341,7 @@ class SseStreamBridgeTest {
 
             assertThat(emitter.awaitCompletion()).isTrue();
             assertThat(emitter.fragments()).as("服务端故障仍须发错误帧（对外契约不变）")
-                .containsSubsequence("event:error\ndata:", "对话出错：模型服务不可用", "\n\n");
+                .containsSubsequence("event:error\ndata: ", "对话出错：模型服务不可用", "\n\n");
             assertThat(logs.events(Level.ERROR)).as("服务端故障必须有 ERROR 记录").isNotEmpty();
             assertThat(logs.events(Level.ERROR)).anySatisfy(event ->
                 assertThat(event.getThrowableProxy()).as("★ 必须保留完整堆栈，不得只留 message").isNotNull());
@@ -447,7 +449,7 @@ class SseStreamBridgeTest {
         bridgeFor(emitter).stream(Flux.just("tok"), options);
 
         assertThat(emitter.awaitCompletion()).isTrue();
-        assertThat(emitter.fragments()).containsExactly("event:message\ndata:", "tok", "\n\n");
+        assertThat(emitter.fragments()).containsExactly("event:message\ndata: ", "tok", "\n\n");
     }
 
     @Test
@@ -457,7 +459,7 @@ class SseStreamBridgeTest {
         RecordingEmitter emitter = new RecordingEmitter();
         SseStreamBridge.sendErrorFrame(emitter, "AI 模块未启用", SseStreamOptions.defaults());
         assertThat(emitter.fragments())
-            .containsExactly("event:error\ndata:", "AI 模块未启用", "\n\n");
+            .containsExactly("event:error\ndata: ", "AI 模块未启用", "\n\n");
 
         SseEmitter real = SseStreamBridge.errorEmitter("AI 模块未启用");
         assertThat(real).isNotNull();
@@ -729,7 +731,7 @@ class SseStreamBridgeTest {
                 throw sendFailure;
             }
             // 生产路径走 send(builder)；此重载仅为完整性保留（若被调用则等价于 data: 帧）
-            fragments.add("data:");
+            fragments.add("data: ");
             fragments.add(String.valueOf(object));
             fragments.add("\n\n");
         }
@@ -756,7 +758,8 @@ class SseStreamBridgeTest {
                 if (inError) {
                     continue;
                 }
-                if ("data:".equals(text)) {
+                // 7.0 生成 "data:"、7.1 生成 "data: "，用 startsWith 同时兼容两版
+                if (text.startsWith("data:")) {
                     result.add(fragments.get(i + 1));
                 }
             }

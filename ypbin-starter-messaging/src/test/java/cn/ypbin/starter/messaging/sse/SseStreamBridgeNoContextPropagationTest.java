@@ -68,7 +68,7 @@ class SseStreamBridgeNoContextPropagationTest {
         bridge.stream(Flux.just("a", "b"), SseStreamOptions.defaults());
 
         assertThat(emitter.awaitCompletion()).as("缺传播能力时流仍必须正常结束").isTrue();
-        assertThat(emitter.fragments()).containsExactly("data:", "a", "\n\n", "data:", "b", "\n\n");
+        assertThat(emitter.fragments()).containsExactly("data: ", "a", "\n\n", "data: ", "b", "\n\n");
     }
 
     @Test
@@ -90,7 +90,7 @@ class SseStreamBridgeNoContextPropagationTest {
 
         assertThat(emitter.awaitCompletion()).isTrue();
         assertThat(emitter.fragments())
-            .containsExactly("event:error\ndata:", "对话出错：模型超时", "\n\n");
+            .containsExactly("event:error\ndata: ", "对话出错：模型超时", "\n\n");
         assertThat(disposed.get()).as("退化路径也必须释放上游订阅").isTrue();
     }
 
@@ -104,6 +104,6 @@ class SseStreamBridgeNoContextPropagationTest {
         bridge.stream(Flux.just("x"), SseStreamOptions.defaults());
 
         assertThat(emitter.awaitCompletion()).isTrue();
-        assertThat(emitter.fragments()).containsExactly("data:", "x", "\n\n");
+        assertThat(emitter.fragments()).containsExactly("data: ", "x", "\n\n");
     }
 }
