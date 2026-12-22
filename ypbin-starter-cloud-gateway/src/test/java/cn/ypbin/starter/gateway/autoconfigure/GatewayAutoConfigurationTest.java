@@ -125,6 +125,28 @@ class GatewayAutoConfigurationTest {
     }
 
     @Test
+    void headerSanitizeShouldStripTrustedSourceAndInternalTokenByDefault() {
+        runner.withPropertyValues("ypbin.gateway.auth.trusted-source-header=X-Custom-Sig")
+            .run(context -> {
+                HeaderSanitizeGlobalFilter filter = context.getBean(HeaderSanitizeGlobalFilter.class);
+                MockServerHttpRequest request = MockServerHttpRequest.get("/test")
+                    .header("X-Gateway-Signed", "forged")
+                    .header("X-Internal-Token", "forged")
+                    .header("X-Custom-Sig", "forged")
+                    .build();
+                MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+                filter.filter(exchange, chain -> {
+                    var headers = chain.getRequest().getHeaders();
+                    assertThat(headers.getFirst("X-Gateway-Signed")).isNull();
+                    assertThat(headers.getFirst("X-Internal-Token")).isNull();
+                    assertThat(headers.getFirst("X-Custom-Sig")).isNull();
+                    return Mono.empty();
+                }).block();
+            });
+    }
+
+    @Test
     void shouldDisableHeaderSanitizeWhenTurnedOff() {
         runner.withPropertyValues("ypbin.gateway.header-sanitize.enabled=false")
             .run(context -> assertThat(context).doesNotHaveBean(HeaderSanitizeGlobalFilter.class));

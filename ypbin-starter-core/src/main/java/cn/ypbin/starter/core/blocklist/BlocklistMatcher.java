@@ -15,18 +15,14 @@
  */
 package cn.ypbin.starter.core.blocklist;
 
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
+import cn.ypbin.starter.core.util.PathNormalizer;
 import java.time.Instant;
-import java.util.ArrayDeque;
 import java.util.Collection;
-import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.regex.Pattern;
 
 /**
  * 访问黑名单匹配器。
@@ -45,10 +41,6 @@ import java.util.regex.Pattern;
 public class BlocklistMatcher {
 
     private static final String PATH_SEPARATOR = "/";
-
-    private static final Pattern MULTI_SLASH = Pattern.compile("/{2,}");
-
-    private static final int MAX_DECODE_PASSES = 3;
 
     private static final int MAX_PATTERN_CACHE_SIZE = 2048;
 
@@ -176,64 +168,15 @@ public class BlocklistMatcher {
     }
 
     /**
-     * 归一化请求路径，降低编码/大小写/多余分隔符造成的绕过空间。
+     * 归一化请求路径，降低编码/大小写/多余分隔符/矩阵参数造成的绕过空间。
+     *
+     * <p>与 {@link PathNormalizer#normalize(String)} 共用同一套解码、反斜杠折叠、点段消解实现，
+     * 并额外转小写（黑名单规则不区分大小写）。</p>
      *
      * @param raw 原始路径
-     * @return 归一化路径（小写、前导斜杠、无重复斜杠、已消解点段）
+     * @return 归一化路径（小写、前导斜杠、无重复斜杠、已消解点段、已剥离矩阵参数）
      */
     static String normalizePath(String raw) {
-        if (raw == null) {
-            return "";
-        }
-        String value = raw.trim();
-        int query = value.indexOf('?');
-        if (query >= 0) {
-            value = value.substring(0, query);
-        }
-        for (int i = 0; i < MAX_DECODE_PASSES; i++) {
-            String decoded = decode(value);
-            if (decoded.equals(value)) {
-                break;
-            }
-            value = decoded;
-        }
-        value = value.replace('\\', '/');
-        value = MULTI_SLASH.matcher(value).replaceAll(PATH_SEPARATOR);
-        value = removeDotSegments(value);
-        if (value.isEmpty()) {
-            return PATH_SEPARATOR;
-        }
-        if (!value.startsWith(PATH_SEPARATOR)) {
-            value = PATH_SEPARATOR + value;
-        }
-        return value.toLowerCase(Locale.ROOT);
-    }
-
-    private static String decode(String value) {
-        try {
-            // '+' 在路径里是字面量而不是空格：先转义再交给 URLDecoder，避免把合法路径改坏
-            return URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException ex) {
-            // 非法百分号编码按原样处理，后续仍会做分隔符与点段归一化
-            return value;
-        }
-    }
-
-    private static String removeDotSegments(String value) {
-        String[] segments = value.split(PATH_SEPARATOR, -1);
-        Deque<String> stack = new ArrayDeque<>();
-        for (String segment : segments) {
-            if (segment.isEmpty() || ".".equals(segment)) {
-                continue;
-            }
-            if ("..".equals(segment)) {
-                if (!stack.isEmpty()) {
-                    stack.removeLast();
-                }
-                continue;
-            }
-            stack.addLast(segment);
-        }
-        return PATH_SEPARATOR + String.join(PATH_SEPARATOR, stack);
+        return PathNormalizer.normalize(raw).toLowerCase(Locale.ROOT);
     }
 }
