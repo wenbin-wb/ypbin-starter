@@ -82,6 +82,13 @@
   `e.getMessage()` 原样写日志，而 Sa-Token 会在消息里拼接请求 token（如「Token-Session 获取失败，
   token 无效: <token>」）——任何走到这些分支的请求都会把令牌留在日志里。改为只记异常类型，
   与同文件已脱敏的 `NotLoginException` 分支同口径。
+- `DataPermissionAspect` / `LicenseCheckAspect` / `PlatformAccessAspect`（#246，P1 安全）：
+  三处 `resolveAnnotation` 遍历接口时先查接口类级注解、再查接口方法级注解，接口类上的默认配置会
+  遮蔽接口方法的覆盖（如 `@DataPermission(ignore = true)`、`@LicenseCheck(module/online)`）。
+  改为两轮遍历：先查完所有接口方法，再查接口类。`DataPermissionAspect` 与 `LicenseCheckAspect`
+  在切点命中却解析不到注解时由静默放行改为 fail-closed（分别抛 `BusinessException(FORBIDDEN)`
+  与 `LicenseException(LICENSE_MISSING)`）；`@DataPermission(ignore = true)` 执行期间暂停外层
+  数据权限上下文并在退出后恢复，嵌套忽略不再失效。
 
 **Web 与国际化**
 

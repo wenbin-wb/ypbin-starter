@@ -19,6 +19,7 @@ import cn.ypbin.starter.core.exception.BusinessException;
 import cn.ypbin.starter.core.exception.GlobalErrorCode;
 import cn.ypbin.starter.security.core.UserContext;
 import java.lang.reflect.Method;
+import java.util.Set;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
 import org.aspectj.lang.JoinPoint;
@@ -110,11 +111,9 @@ public class PlatformAccessAspect implements MethodInterceptor {
         if (onClass != null) {
             return onClass;
         }
-        for (Class<?> iface : ClassUtils.getAllInterfacesForClassAsSet(userClass)) {
-            PlatformAccess onInterfaceClass = AnnotatedElementUtils.findMergedAnnotation(iface, PlatformAccess.class);
-            if (onInterfaceClass != null) {
-                return onInterfaceClass;
-            }
+        Set<Class<?>> interfaces = ClassUtils.getAllInterfacesForClassAsSet(userClass);
+        // 先查所有接口的方法级注解，再查接口类级注解：避免某个接口的类级注解遮蔽另一个接口的方法级覆盖
+        for (Class<?> iface : interfaces) {
             try {
                 Method interfaceMethod = iface.getMethod(method.getName(), method.getParameterTypes());
                 PlatformAccess onInterfaceMethod =
@@ -124,6 +123,12 @@ public class PlatformAccessAspect implements MethodInterceptor {
                 }
             } catch (NoSuchMethodException ignored) {
                 // 该接口没有同名同参方法，继续查找其它接口
+            }
+        }
+        for (Class<?> iface : interfaces) {
+            PlatformAccess onInterfaceClass = AnnotatedElementUtils.findMergedAnnotation(iface, PlatformAccess.class);
+            if (onInterfaceClass != null) {
+                return onInterfaceClass;
             }
         }
         return null;

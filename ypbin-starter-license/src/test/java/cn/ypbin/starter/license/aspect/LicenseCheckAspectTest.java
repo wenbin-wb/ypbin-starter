@@ -17,6 +17,10 @@ package cn.ypbin.starter.license.aspect;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import cn.ypbin.starter.license.annotation.LicenseCheck;
 import cn.ypbin.starter.license.core.LicenseContent;
@@ -26,9 +30,12 @@ import cn.ypbin.starter.license.exception.LicenseException;
 import cn.ypbin.starter.tools.crypto.Sm2Utils;
 import cn.ypbin.starter.tools.crypto.Sm2Utils.KeyPairBase64;
 import cn.ypbin.starter.tools.crypto.Sm4Utils;
+import java.lang.reflect.Method;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.reflect.MethodSignature;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.Advisor;
@@ -126,6 +133,52 @@ class LicenseCheckAspectTest {
             CglibConfig.class, ProtectedApi.class);
 
         assertThatThrownBy(service::reportModule).isInstanceOf(LicenseException.class);
+    }
+
+    /** 接口类级注解为默认，接口方法级 module/online 必须能覆盖（此前接口类级先命中导致覆盖失效）。 */
+    @LicenseCheck(module = "base")
+    interface OverrideApi {
+        @LicenseCheck(module = "vip", online = true)
+        String vip();
+    }
+
+    static class OverrideImpl implements OverrideApi {
+        @Override
+        public String vip() {
+            return "vip";
+        }
+    }
+
+    static class UnannotatedService {
+        public String plain() {
+            return "plain";
+        }
+    }
+
+    @Test
+    void interfaceMethodAnnotationShouldOverrideInterfaceClassAnnotation() throws Exception {
+        Method method = OverrideApi.class.getMethod("vip");
+
+        LicenseCheck check = LicenseCheckAspect.resolveAnnotation(method, OverrideImpl.class);
+
+        assertThat(check).isNotNull();
+        assertThat(check.module()).isEqualTo("vip");
+        assertThat(check.online()).isTrue();
+    }
+
+    @Test
+    void unresolvedAnnotationShouldFailClosed() throws Throwable {
+        LicenseCheckAspect aspect = aspect(new LicenseManager(SM2.publicKey(), SM4, false));
+        ProceedingJoinPoint point = mock(ProceedingJoinPoint.class);
+        MethodSignature signature = mock(MethodSignature.class);
+        when(point.getSignature()).thenReturn(signature);
+        when(signature.getMethod()).thenReturn(UnannotatedService.class.getMethod("plain"));
+        when(point.getTarget()).thenReturn(new UnannotatedService());
+
+        assertThatThrownBy(() -> aspect.around(point))
+            .isInstanceOf(LicenseException.class)
+            .hasMessageContaining("未解析到注解");
+        verify(point, never()).proceed();
     }
 
     private static LicenseCheckAspect aspect(LicenseManager manager) {

@@ -24,6 +24,7 @@ import cn.ypbin.starter.license.exception.LicenseException;
 import cn.ypbin.starter.license.extension.RemoteVerifyProvider;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Set;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
 import org.aspectj.lang.ProceedingJoinPoint;
@@ -85,10 +86,11 @@ public class LicenseCheckAspect implements MethodInterceptor {
         Class<?> targetClass = target == null ? method.getDeclaringClass() : AopUtils.getTargetClass(target);
         LicenseCheck check = resolveAnnotation(method, targetClass);
         if (check == null) {
-            // 切点已匹配却解析不到注解：多为代理/接口组合异常，必须可见，不能静默当作已校验
-            log.warn("[ypbin-starter] @LicenseCheck 已匹配但未解析到注解，按未授权调用放行：{}#{}",
+            // 切点已匹配却解析不到注解：多为代理/接口组合异常，必须 fail-closed 拒绝，不能静默当作已校验
+            log.error("[ypbin-starter] @LicenseCheck 已匹配但未解析到注解，已拒绝执行：{}#{}",
                 targetClass.getName(), method.getName());
-            return proceed.get();
+            throw new LicenseException(LicenseErrorCode.LICENSE_MISSING,
+                "@LicenseCheck 已匹配但未解析到注解，拒绝执行：" + targetClass.getName() + "#" + method.getName());
         }
 
         // 基础可用性 + 可选模块级校验
@@ -123,11 +125,9 @@ public class LicenseCheckAspect implements MethodInterceptor {
         if (check != null) {
             return check;
         }
-        for (Class<?> ifc : ClassUtils.getAllInterfacesForClassAsSet(targetClass)) {
-            check = AnnotatedElementUtils.findMergedAnnotation(ifc, LicenseCheck.class);
-            if (check != null) {
-                return check;
-            }
+        Set<Class<?>> interfaces = ClassUtils.getAllInterfacesForClassAsSet(targetClass);
+        // 先查所有接口的方法级注解，再查接口类级注解：避免某个接口的类级注解遮蔽另一个接口的方法级覆盖
+        for (Class<?> ifc : interfaces) {
             try {
                 Method interfaceMethod = ifc.getMethod(specific.getName(), specific.getParameterTypes());
                 check = AnnotatedElementUtils.findMergedAnnotation(interfaceMethod, LicenseCheck.class);
@@ -136,6 +136,12 @@ public class LicenseCheckAspect implements MethodInterceptor {
                 }
             } catch (NoSuchMethodException ignored) {
                 // 接口未声明同名方法：继续检查其它接口
+            }
+        }
+        for (Class<?> ifc : interfaces) {
+            check = AnnotatedElementUtils.findMergedAnnotation(ifc, LicenseCheck.class);
+            if (check != null) {
+                return check;
             }
         }
         return null;
