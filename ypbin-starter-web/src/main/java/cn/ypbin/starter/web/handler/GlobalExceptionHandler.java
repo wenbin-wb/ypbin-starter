@@ -259,11 +259,11 @@ public class GlobalExceptionHandler {
     /**
      * 按异常携带的 HTTP 状态映射为业务码：4xx 记 warn 并回传原因，5xx 记 error 且不泄漏内部细节。
      *
-     * @param e       实现了 {@link ErrorResponse} 的异常
+     * @param e       语义化状态异常（同时是 {@link Throwable}，日志可直接记录堆栈）
      * @param request 当前请求
      * @return 统一响应
      */
-    private R<Void> handleErrorResponse(ErrorResponse e, HttpServletRequest request) {
+    private R<Void> handleErrorResponse(ErrorResponseException e, HttpServletRequest request) {
         HttpStatusCode status = e.getStatusCode();
         GlobalErrorCode code = toErrorCode(status);
         String uri = LogSanitizer.sanitize(request.getRequestURI());
