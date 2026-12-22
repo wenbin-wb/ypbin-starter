@@ -18,11 +18,13 @@ package cn.ypbin.starter.core.tree;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -384,6 +386,25 @@ class TreeUtilsTest {
 
         assertThat(roots).hasSize(1);
         assertThat(CountingNode.GET_ID_CALLS.get()).isLessThan(6L * 4_000);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cyclicTreeShouldNotHangOrOverflow() throws Exception {
+        CountingNode root = new CountingNode(1L, null);
+        CountingNode child = new CountingNode(2L, 1L);
+        root.setChildren(new ArrayList<>(List.of(child)));
+        child.setChildren(new ArrayList<>(List.of(root)));
+
+        assertThat(TreeUtils.flatten(List.of(root)))
+            .extracting(node -> node.id).containsExactly(1L, 2L);
+        assertThat(TreeUtils.findNode(List.of(root), 2L)).isSameAs(child);
+
+        Method prune = TreeUtils.class.getDeclaredMethod("prune", List.class, Predicate.class);
+        prune.setAccessible(true);
+        List<CountingNode> kept = (List<CountingNode>) prune.invoke(null, List.of(root),
+            (Predicate<CountingNode>) node -> true);
+        assertThat(kept).containsExactly(root);
     }
 
     private static List<Long> flattenNodeIds(List<Node> roots) {

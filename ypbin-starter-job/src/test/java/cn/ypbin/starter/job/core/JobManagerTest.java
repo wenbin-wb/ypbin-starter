@@ -28,6 +28,7 @@ import static org.mockito.Mockito.verify;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +47,7 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.Trigger;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.scheduling.support.PeriodicTrigger;
+import org.springframework.scheduling.support.SimpleTriggerContext;
 
 /**
  * {@link JobManager} 调度、手动触发、集群防重、执行体路由测试。
@@ -305,8 +307,13 @@ class JobManagerTest {
 
     private JobManager managerAt(Instant now, TaskScheduler taskScheduler, Executor executor,
             JobExecutionListener listener, JobManager.JobLock lock) {
+        return managerAt(now, ZoneOffset.UTC, taskScheduler, executor, listener, lock);
+    }
+
+    private JobManager managerAt(Instant now, java.time.ZoneId zone, TaskScheduler taskScheduler, Executor executor,
+            JobExecutionListener listener, JobManager.JobLock lock) {
         return new JobManager("node-1", taskScheduler, executor, Map.of("demo", context -> {
-        }), listener, lock, CRON_SERVICE, Clock.fixed(now, ZoneOffset.UTC));
+        }), listener, lock, CRON_SERVICE, Clock.fixed(now, zone));
     }
 
     private JobManager manager(TaskScheduler taskScheduler, Executor executor, JobExecutionListener listener,
@@ -315,16 +322,43 @@ class JobManagerTest {
     }
 
     @Test
-    void cronTriggerTimesFollowScheduleSequence() {
-        JobManager manager = manager(scheduler, Runnable::run, new JobExecutionListener() {
+    void cronTriggerFollowsActualScheduleSequence() {
+        TaskScheduler taskScheduler = mock(TaskScheduler.class);
+        doReturn(mock(ScheduledFuture.class))
+            .when(taskScheduler).schedule(any(Runnable.class), any(Trigger.class));
+        JobManager manager = manager(taskScheduler, Runnable::run, new JobExecutionListener() {
         }, ALWAYS);
         JobDefinition definition = new JobDefinition(20L, "cron", "demo", "0 * * * * *");
+        manager.register(definition);
 
-        Supplier<Instant> times = manager.triggerTimes(definition);
+        ArgumentCaptor<Trigger> triggerCaptor = ArgumentCaptor.forClass(Trigger.class);
+        verify(taskScheduler).schedule(any(Runnable.class), triggerCaptor.capture());
+        SimpleTriggerContext context = new SimpleTriggerContext(Clock.fixed(REGISTERED_AT, ZoneOffset.UTC));
+        Instant first = triggerCaptor.getValue().nextExecution(context);
+        assertThat(first).isEqualTo(Instant.parse("2026-11-06T10:01:00Z"));
+        context.update(first, first, first);
+        Instant second = triggerCaptor.getValue().nextExecution(context);
+        assertThat(second).isEqualTo(Instant.parse("2026-11-06T10:02:00Z"));
+    }
 
-        // 注册时刻 10:00:00，下一次整分触发；序列逐次推进，与节点实际执行时刻无关
-        assertThat(times.get()).isEqualTo(Instant.parse("2026-11-06T10:01:00Z"));
-        assertThat(times.get()).isEqualTo(Instant.parse("2026-11-06T10:02:00Z"));
+    @Test
+    void cronTriggerUsesClockZone() {
+        TaskScheduler taskScheduler = mock(TaskScheduler.class);
+        doReturn(mock(ScheduledFuture.class))
+            .when(taskScheduler).schedule(any(Runnable.class), any(Trigger.class));
+        JobManager manager = managerAt(Instant.parse("2026-11-06T00:00:00Z"), ZoneId.of("Asia/Shanghai"),
+            taskScheduler, Runnable::run, new JobExecutionListener() {
+            }, ALWAYS);
+        manager.register(new JobDefinition(25L, "cron-zone", "demo", "0 0 9 * * *"));
+
+        ArgumentCaptor<Trigger> triggerCaptor = ArgumentCaptor.forClass(Trigger.class);
+        verify(taskScheduler).schedule(any(Runnable.class), triggerCaptor.capture());
+        Instant next = triggerCaptor.getValue()
+            .nextExecution(new SimpleTriggerContext(
+                Clock.fixed(Instant.parse("2026-11-06T00:00:00Z"), ZoneOffset.UTC)));
+
+        // 09:00 Asia/Shanghai = 01:00Z；若 CronTrigger 走系统时区会得到 09:00Z
+        assertThat(next).isEqualTo(Instant.parse("2026-11-06T01:00:00Z"));
     }
 
     @Test
@@ -362,7 +396,9 @@ class JobManagerTest {
         manager.register(new JobDefinition(22L, "cron", "demo", "0 * * * * *"));
 
         ArgumentCaptor<Runnable> taskCaptor = ArgumentCaptor.forClass(Runnable.class);
-        verify(taskScheduler).schedule(taskCaptor.capture(), any(Trigger.class));
+        ArgumentCaptor<Trigger> triggerCaptor = ArgumentCaptor.forClass(Trigger.class);
+        verify(taskScheduler).schedule(taskCaptor.capture(), triggerCaptor.capture());
+        triggerCaptor.getValue().nextExecution(new SimpleTriggerContext(Clock.fixed(REGISTERED_AT, ZoneOffset.UTC)));
         taskCaptor.getValue().run();
 
         assertThat(keys).containsExactly(

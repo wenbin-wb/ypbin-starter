@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -95,27 +96,39 @@ class RedisCacheServiceTest {
     }
 
     @Test
-    void existsShouldDelegate() {
+    void existsShouldDelegateWithSingleGet() {
         RedisTemplate<String, Object> redisTemplate = redisTemplate();
         ValueOperations<String, Object> valueOperations = valueOperations();
-        when(redisTemplate.hasKey("k")).thenReturn(true);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get("k")).thenReturn("value");
         RedisCacheService service = new RedisCacheService(redisTemplate);
 
         assertThat(service.exists("k")).isTrue();
+        verify(valueOperations).get("k");
+        verify(redisTemplate, never()).hasKey("k");
     }
 
     @Test
     void existsShouldBeFalseForSentinel() {
         RedisTemplate<String, Object> redisTemplate = redisTemplate();
         ValueOperations<String, Object> valueOperations = valueOperations();
-        when(redisTemplate.hasKey("k")).thenReturn(true);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get("k")).thenReturn("__YPBIN_NULL__");
         RedisCacheService service = new RedisCacheService(redisTemplate);
 
         assertThat(service.exists("k")).isFalse();
+    }
+
+    @Test
+    void existsShouldBeFalseWhenKeyExpiredBetweenCheckAndGet() {
+        RedisTemplate<String, Object> redisTemplate = redisTemplate();
+        ValueOperations<String, Object> valueOperations = valueOperations();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("k")).thenReturn(null);
+        RedisCacheService service = new RedisCacheService(redisTemplate);
+
+        assertThat(service.exists("k")).isFalse();
+        verify(valueOperations).get("k");
     }
 
     @Test

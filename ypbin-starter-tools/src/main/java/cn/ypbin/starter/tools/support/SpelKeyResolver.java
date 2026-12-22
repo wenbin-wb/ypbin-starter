@@ -18,6 +18,7 @@ package cn.ypbin.starter.tools.support;
 import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import org.springframework.core.DefaultParameterNameDiscoverer;
 import org.springframework.core.ParameterNameDiscoverer;
 import org.springframework.expression.Expression;
@@ -42,6 +43,12 @@ public final class SpelKeyResolver {
     /** 表达式 → 已解析 AST 缓存。key 来自注解上的有限表达式集，不会无限增长；Expression 线程安全 */
     private static final Map<String, Expression> EXPRESSION_CACHE = new ConcurrentHashMap<>();
 
+    /** SpEL 变量引用（#id / #p0 / #a0） */
+    private static final Pattern SPEL_VARIABLE = Pattern.compile("#[A-Za-z_][A-Za-z0-9_]*");
+
+    /** SpEL 类型引用（T(...)） */
+    private static final Pattern SPEL_TYPE_REF = Pattern.compile("\\bT\\(");
+
     private SpelKeyResolver() {
     }
 
@@ -62,9 +69,13 @@ public final class SpelKeyResolver {
         }
         StandardEvaluationContext context = new StandardEvaluationContext();
         String[] paramNames = NAME_DISCOVERER.getParameterNames(method);
-        if (paramNames != null) {
-            for (int i = 0; i < paramNames.length && i < args.length; i++) {
-                context.setVariable(paramNames[i], args[i]);
+        Object[] arguments = args == null ? new Object[0] : args;
+        for (int i = 0; i < arguments.length; i++) {
+            // 位置参数别名：宿主未开启 -parameters（拿不到真实参数名）时仍可写 #p0 / #a0
+            context.setVariable("p" + i, arguments[i]);
+            context.setVariable("a" + i, arguments[i]);
+            if (paramNames != null && i < paramNames.length) {
+                context.setVariable(paramNames[i], arguments[i]);
             }
         }
         Expression exp = EXPRESSION_CACHE.computeIfAbsent(expression, PARSER::parseExpression);
@@ -73,13 +84,24 @@ public final class SpelKeyResolver {
     }
 
     /**
-     * 只按**前缀**判定 SpEL：静态键里带 {@code #} 是合法写法（如 {@code order#create}），
-     * 按 {@code contains("#")} 判定会把它送进解析器并抛 {@code SpelParseException}。
+     * 判定哪些键需要按 SpEL 求值。
+     *
+     * <p>静态键里带 {@code #} 是合法写法（如 {@code order#create}），不能一律按 {@code contains("#")}
+     * 判定否则会被送进解析器并抛 {@code SpelParseException}；但混合表达式（如
+     * {@code 'order:' + #id}、{@code concat('x', #a0)}）必须以 SpEL 求值，否则所有请求会共用同一静态键。
+     * 这里仅对「含 #变量/T( 且带引号、运算符或括号等表达式特征」的写法按 SpEL 处理。</p>
      *
      * @param key 注解上的键
      * @return 是否按 SpEL 求值
      */
     private static boolean isSpel(String key) {
-        return key.startsWith("#") || key.startsWith("T(");
+        if (key.startsWith("#") || key.startsWith("T(") || key.startsWith("'") || key.startsWith("(")) {
+            return true;
+        }
+        if (!SPEL_VARIABLE.matcher(key).find() && !SPEL_TYPE_REF.matcher(key).find()) {
+            return false;
+        }
+        return key.indexOf('\'') >= 0 || key.indexOf('"') >= 0 || key.indexOf('+') >= 0
+            || key.indexOf('(') >= 0 || key.indexOf('?') >= 0 || key.indexOf(' ') >= 0;
     }
 }

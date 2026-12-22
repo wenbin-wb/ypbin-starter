@@ -131,6 +131,20 @@ class ArgumentFingerprintTest {
     }
 
     @Test
+    @DisplayName("自引用数组不栈溢出，深层嵌套数组带截断标记")
+    void arrayCycleAndDepth() {
+        Object[] self = new Object[1];
+        self[0] = self;
+        assertThat(ArgumentFingerprint.describe(new Object[] {self})).contains("!cycle");
+
+        Object nested = "leaf";
+        for (int i = 0; i < 10; i++) {
+            nested = new Object[] {nested};
+        }
+        assertThat(ArgumentFingerprint.describe(new Object[] {nested})).contains("!truncated");
+    }
+
+    @Test
     @DisplayName("嵌套对象逐层展开，且类名带包名（跨包同名类不会撞 fingerprint）")
     void nestedObjects() {
         assertThat(ArgumentFingerprint.of(new Object[] {new Outer(new Req(1L, "open"), "x")}))

@@ -77,7 +77,10 @@ final class ImmutableCollectionNormalizer {
         }
         if (value instanceof Collection<?> collection) {
             // 其它集合实现（Deque 等）统一降级为 ArrayList，保证可变且可写入类型标识
-            LinkedHashSet<Object> copy = new LinkedHashSet<>(collection.size());
+            if (seen.put(collection, Boolean.TRUE) != null) {
+                return collection;
+            }
+            List<Object> copy = new ArrayList<>(collection.size());
             return normalizeInto(collection, copy, seen, depth);
         }
         // POJO：字段按声明类型序列化，无需在此深挖

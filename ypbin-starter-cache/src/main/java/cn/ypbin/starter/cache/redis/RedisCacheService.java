@@ -139,11 +139,10 @@ public class RedisCacheService implements CacheService {
 
     @Override
     public boolean exists(String key) {
-        if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
-            return false;
-        }
+        // 单次 get：原实现 hasKey + get 两次 RTT 间键可能过期，导致 get 为 null 而返回 true 的错误结果
+        Object value = redisTemplate.opsForValue().get(key);
         // 防穿透哨兵不算"存在有效业务数据"，与 get 返回 null 的语义保持一致
-        return !NULL_SENTINEL.equals(redisTemplate.opsForValue().get(key));
+        return value != null && !NULL_SENTINEL.equals(value);
     }
 
     @Override

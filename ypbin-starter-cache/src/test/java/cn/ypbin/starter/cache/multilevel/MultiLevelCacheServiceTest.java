@@ -141,6 +141,21 @@ class MultiLevelCacheServiceTest {
     }
 
     @Test
+    void setIfAbsentShouldBroadcastOnlyWhenStored() {
+        FakeL2 l2 = new FakeL2();
+        l2.set("k", "old");
+        AtomicInteger broadcasts = new AtomicInteger();
+        Cache<String, Object> l1 = Caffeine.newBuilder().maximumSize(100).build();
+        MultiLevelCacheService cache = new MultiLevelCacheService(l2, l1, key -> broadcasts.incrementAndGet());
+
+        assertThat(cache.setIfAbsent("k", "new", Duration.ofMinutes(1))).isFalse();
+        assertThat(broadcasts).hasValue(0);
+
+        assertThat(cache.setIfAbsent("new", "value", Duration.ofMinutes(1))).isTrue();
+        assertThat(broadcasts).hasValue(1);
+    }
+
+    @Test
     void secondGetShouldHitL1NotL2() {
         FakeL2 l2 = new FakeL2();
         l2.set("k", "v");

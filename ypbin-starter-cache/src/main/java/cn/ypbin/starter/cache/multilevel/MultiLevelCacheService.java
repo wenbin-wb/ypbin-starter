@@ -90,7 +90,10 @@ public class MultiLevelCacheService implements CacheService {
     @Override
     public boolean setIfAbsent(String key, Object value, Duration timeout) {
         boolean stored = l2.setIfAbsent(key, value, timeout);
-        invalidateLocalAndBroadcast(key);
+        if (stored) {
+            // 未抢占成功（key 已存在）时 L2 未发生变更，不得广播失效（高频抢占会造成广播风暴）
+            invalidateLocalAndBroadcast(key);
+        }
         return stored;
     }
 

@@ -163,12 +163,23 @@ final class ArgumentFingerprint {
     }
 
     private static String array(Object array, int depth, IdentityHashMap<Object, Boolean> visited) {
-        int length = Array.getLength(array);
-        List<String> items = new ArrayList<>(length);
-        for (int i = 0; i < length; i++) {
-            items.add(describe(Array.get(array, i), depth + 1, visited));
+        String kind = array.getClass().getSimpleName();
+        if (depth >= MAX_DEPTH) {
+            return kind + TRUNCATED;
         }
-        return array.getClass().getSimpleName() + '[' + String.join(",", items) + ']';
+        if (visited.put(array, Boolean.TRUE) != null) {
+            return kind + CYCLE;
+        }
+        try {
+            int length = Array.getLength(array);
+            List<String> items = new ArrayList<>(length);
+            for (int i = 0; i < length; i++) {
+                items.add(describe(Array.get(array, i), depth + 1, visited));
+            }
+            return kind + '[' + String.join(",", items) + ']';
+        } finally {
+            visited.remove(array);
+        }
     }
 
     private static String collection(Collection<?> collection, int depth,

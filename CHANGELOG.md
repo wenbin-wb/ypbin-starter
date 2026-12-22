@@ -128,6 +128,16 @@
   原先内联在该自建容器里——于是跨实例失效订阅完全缺席且不报错，各实例 L1 只能等 `local-expire-seconds`
   过期（脏读窗口等于 L1 TTL）。现在订阅者独立成 Bean：无宿主容器时用自建容器挂载，宿主已有容器时由
   `CacheInvalidationListenerRegistrar` 在单例初始化完成后挂到宿主容器上（按类型跳过自建容器，幂等不重复挂载）。
+- `JobManager`（#249，P2）：cron 任务原按注册时刻维护独立游标，与 `CronTrigger` 的实际排期/时区可能漂移，
+  使多实例锁键时间片不一致。改为记录 `CronTrigger` 实际计算出的计划触发时刻，并显式使用 `clock.getZone()`
+  与调度时区对齐。
+- `MultiLevelCacheService` / `RedisCacheService` / `ImmutableCollectionNormalizer`（#249，P2）：
+  `setIfAbsent` 仅在写入成功时广播失效（未抢占也广播会造成全集群风暴）；`exists()` 合并为单次 `get`
+  （消除两次 RTT 间过期导致的错误结果）；非 List 集合归一化由 `LinkedHashSet` 改为 `ArrayList` 并补
+  seen 环检测（保留重复元素且防自引用）。
+- `TreeUtils` / `ArgumentFingerprint` / `SpelKeyResolver`（#249，P2）：`flatten`/`findNode`/`prune` 与
+  数组指纹补环/深度防护（成环数据不再 OOM/栈溢出）；`SpelKeyResolver` 支持混合 SpEL 表达式
+  （如 `'order:' + #id`）与 `#p0`/`#a0` 位置别名，静态键 `order#create` 仍按静态值返回。
 
 **Web 与国际化**
 
