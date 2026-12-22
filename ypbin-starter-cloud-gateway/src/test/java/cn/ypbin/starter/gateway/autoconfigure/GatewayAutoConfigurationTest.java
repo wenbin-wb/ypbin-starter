@@ -17,14 +17,21 @@ package cn.ypbin.starter.gateway.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import cn.ypbin.starter.gateway.filter.AccessLogGlobalFilter;
+import cn.ypbin.starter.gateway.filter.AccessLogProperties;
 import cn.ypbin.starter.gateway.filter.HeaderSanitizeGlobalFilter;
 import cn.ypbin.starter.gateway.filter.InternalPathBlockGlobalFilter;
 import cn.ypbin.starter.gateway.filter.InternalPathBlockProperties;
 import cn.ypbin.starter.gateway.filter.RequestIdGlobalFilter;
 import cn.ypbin.starter.gateway.handler.GatewayExceptionHandler;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
+import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -53,7 +60,52 @@ class GatewayAutoConfigurationTest {
             assertThat(context).hasSingleBean(GatewayProperties.class);
             // 内部路径阻断默认启用（安全默认：内部端点不应经网关对外暴露）
             assertThat(context).hasSingleBean(InternalPathBlockGlobalFilter.class);
+            // 入口访问日志默认启用（否则「请求有没有到网关 / 谁拒的 / 多慢」无从查证）
+            assertThat(context).hasSingleBean(AccessLogGlobalFilter.class);
         });
+    }
+
+    @Test
+    void shouldDisableAccessLogWhenTurnedOff() {
+        runner.withPropertyValues("ypbin.gateway.access-log.enabled=false")
+            .run(context -> assertThat(context).doesNotHaveBean(AccessLogGlobalFilter.class));
+    }
+
+    /**
+     * 访问日志的「顺序」与「请求 ID 头名」都必须真的生效，而非只绑进 properties。
+     *
+     * <p>头名刻意不设独立配置项：取了 {@link GatewayProperties#getRequestIdHeader()} 的同一来源，
+     * 否则改一处忘一处，日志里的 requestId 恒为 {@code -}（看起来正常、实则断链）。这里用真实日志验证。</p>
+     */
+    @Test
+    void accessLogShouldHonourConfiguredOrderAndRequestIdHeader() {
+        runner.withPropertyValues(
+                "ypbin.gateway.access-log.order=11",
+                "ypbin.gateway.request-id-header=X-Trace-Id")
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                AccessLogProperties properties = context.getBean(AccessLogProperties.class);
+                assertThat(properties.getOrder()).isEqualTo(11);
+                AccessLogGlobalFilter filter = context.getBean(AccessLogGlobalFilter.class);
+                assertThat(filter.getOrder()).isEqualTo(11);
+                assertThat(new AccessLogProperties().getOrder()).isEqualTo(Ordered.LOWEST_PRECEDENCE - 100);
+
+                ListAppender<ILoggingEvent> appender = new ListAppender<>();
+                appender.start();
+                Logger logger = (Logger) LoggerFactory.getLogger(AccessLogGlobalFilter.class);
+                logger.addAppender(appender);
+                try {
+                    MockServerWebExchange exchange = MockServerWebExchange.from(
+                        MockServerHttpRequest.get("/api/x").header("X-Trace-Id", "trace-9"));
+                    filter.filter(exchange, e -> Mono.empty()).block();
+                } finally {
+                    logger.detachAppender(appender);
+                }
+                assertThat(appender.list).hasSize(1);
+                assertThat(appender.list.get(0).getFormattedMessage())
+                    .as("请求 ID 头名必须与 RequestIdGlobalFilter 同源（取自 GatewayProperties）")
+                    .contains("requestId=trace-9");
+            });
     }
 
     @Test

@@ -5,3 +5,4 @@ cn.ypbin.starter.messaging.autoconfigure.SseAutoConfiguration
 cn.ypbin.starter.messaging.sse.SseStreamBridgeAutoConfiguration
 cn.ypbin.starter.messaging.autoconfigure.SmsAutoConfiguration
 cn.ypbin.starter.messaging.autoconfigure.SseMissingUserIdResolverAutoConfiguration
+cn.ypbin.starter.messaging.autoconfigure.MessagingAutoConfiguration

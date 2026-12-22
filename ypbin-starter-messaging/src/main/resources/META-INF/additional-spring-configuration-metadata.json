@@ -35,6 +35,18 @@
       "type": "java.lang.String",
       "description": "跨实例扇出的 Redis Pub/Sub 频道名。多个应用共用同一 Redis 实例时必须改成本应用专属频道名（建议含应用标识），否则会互相收到并不属于自己的扇出帧。",
       "defaultValue": "ypbin:sse:fanout"
+    },
+    {
+      "name": "ypbin.sse.event-store.enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否启用断线补推事件缓冲：开启后定向推送的事件会带上单调递增的事件 ID 并留在内存，客户端带 Last-Event-ID 重连时按 id 顺序补发积压事件。关闭即不做补推（断线期间的事件丢弃），实时推送行为不变。",
+      "defaultValue": true
+    },
+    {
+      "name": "ypbin.sse.event-store.capacity-per-audience",
+      "type": "java.lang.Integer",
+      "description": "每个扇出目标（audience）保留的最近事件条数，超出即淘汰最旧一条。它同时决定『一次断线最多能补回多少条』与内存上限，调大前先估算 在线目标数 × 条数 × 单条载荷。",
+      "defaultValue": 100
     }
   ]
 }
