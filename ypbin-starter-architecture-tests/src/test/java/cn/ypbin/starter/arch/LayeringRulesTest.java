@@ -46,9 +46,14 @@ class LayeringRulesTest {
         "cn.ypbin.starter.datapermission..",
     };
 
-    /** L3 微服务能力包 */
+    /** L3 微服务能力包（cloud-* 六个模块的包名并不都在 cloud 下） */
     private static final String[] L3 = {
         "cn.ypbin.starter.cloud..",
+        "cn.ypbin.starter.gateway..",
+        "cn.ypbin.starter.loadbalancer..",
+        "cn.ypbin.starter.nacos..",
+        "cn.ypbin.starter.observability..",
+        "cn.ypbin.starter.sentinel..",
     };
 
     /** 聚合/示例应用包：允许横跨各层（它们的作用就是把能力组装成可运行应用） */

@@ -19,6 +19,7 @@
  *   --name="示例服务"           应用展示名（默认取 artifactId）
  *   --port=8080               HTTP 端口（默认 8080；worker 预设忽略）
  *   --out=./my-app            输出目录（默认 ./<artifactId>）
+ *   --starter-version=X.Y.Z   显式指定 starter 版本（默认取 CHANGELOG 中最新且已在 Maven Central 发布的版本）
  *   --force                   目标目录非空时也继续（会覆盖同名文件）
  *
  * 示例：
@@ -26,8 +27,9 @@
  *
  * 生成后进入目录执行 `mvn -o test` 即可验证骨架可用。
  *
- * 写入生成项目的 starter 版本取「最新已发布版本」（CHANGELOG 第一条 `## [X.Y.Z] - 日期`），
- * 与根 pom 的 `revision`（开发期是下一迭代快照）解耦，保证生成项目依赖的是已发布坐标。
+ * 写入生成项目的 starter 版本取「最新且已在 Maven Central 发布的版本」（CHANGELOG 与 Central
+ * maven-metadata 交集），与根 pom 的 `revision` 解耦；仅打 tag/未 deploy 的版本不会被选中。
+ * 也可用 `--starter-version=X.Y.Z` 显式覆盖。
  */
 import { readdir, readFile, writeFile, mkdir, stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -89,28 +91,63 @@ function classNameOf(artifactId) {
 }
 
 /**
- * 取写入生成项目的 starter 版本：优先「最新已发布版本」——从 CHANGELOG 第一条
- * `## [X.Y.Z] - 日期` 读取（该标题出现即代表版本已发布）。
+ * 从 Maven Central 读取已发布的 starter BOM 版本集合。
  *
- * 为什么不直接用根 pom 的 `revision`：按 RELEASING.md 第 6 步，发布后 `revision` 会立刻推进到
- * **下一迭代快照**（如 `3.1.0-SNAPSHOT`）。把它写进生成项目，宿主就依赖了一个尚未发布的坐标，
- * 在别人的机器上无法解析。仅在 CHANGELOG 解析不到时才回退到 `revision` 并告警。
+ * @returns {Promise<Set<string>>} 已发布版本号
+ */
+async function fetchPublishedVersions() {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 8000)
+  try {
+    const url = 'https://repo1.maven.org/maven2/cn/ypbin/ypbin-starter-bom/maven-metadata.xml'
+    const response = await fetch(url, { signal: controller.signal })
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`)
+    }
+    const xml = await response.text()
+    return new Set([...xml.matchAll(/<version>([^<]+)<\/version>/g)].map((match) => match[1]))
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * 取写入生成项目的 starter 版本：CHANGELOG 条目中「最新且 Maven Central 已发布」的版本。
  *
+ * <p>为什么不直接用 CHANGELOG 第一条：存在「已打 tag / 写入 CHANGELOG 但从未 deploy 到 Central」
+ * 的版本（如 4.4.1），生成项目会依赖一个无法解析的坐标。为什么不直接用根 pom 的 revision：
+ * 开发期 revision 是下一迭代快照。因此这里用 Central 的 maven-metadata.xml 过滤，确保版本可用；
+ * 网络不可用或显式指定时，可用 `--starter-version=X.Y.Z` 覆盖（会校验格式，但仍由调用方负责确认已发布）。</p>
+ *
+ * @param {string|undefined} explicit 显式版本（来自 --starter-version 或 YPBIN_STARTER_VERSION）
  * @returns {Promise<{version: string, source: string}>} 版本号与来源说明
  */
-async function starterVersion() {
+async function starterVersion(explicit) {
+  if (explicit) {
+    if (!/^\d+\.\d+\.\d+$/.test(explicit)) {
+      throw new Error(`--starter-version 必须为 X.Y.Z 正式版本号（不含 -SNAPSHOT）：${explicit}`)
+    }
+    return { version: explicit, source: '--starter-version 显式指定' }
+  }
   const changelog = await readFile(join(root, 'CHANGELOG.md'), 'utf8')
-  const released = /^##\s*\[(\d+\.\d+\.\d+)\][ \t]*-[ \t]*\d{4}-\d{2}-\d{2}/m.exec(changelog)
-  if (released) {
-    return { version: released[1], source: 'CHANGELOG 最新已发布版本' }
+  const released = [...changelog.matchAll(/^##\s*\[(\d+\.\d+\.\d+)\][ \t]*-[ \t]*\d{4}-\d{2}-\d{2}/gm)]
+    .map((match) => match[1])
+  if (released.length === 0) {
+    throw new Error('未能从 CHANGELOG.md 解析任何已发布版本；请使用 --starter-version=X.Y.Z 显式指定')
   }
-  const pom = await readFile(join(root, 'pom.xml'), 'utf8')
-  const match = /<revision>([^<]+)<\/revision>/.exec(pom)
-  if (!match) {
-    throw new Error('未能从 CHANGELOG.md 解析最新已发布版本，也无法从根 pom 解析 <revision>')
+  let published
+  try {
+    published = await fetchPublishedVersions()
+  } catch (error) {
+    throw new Error(`读取 Maven Central 发布版本失败（${error.message}）；请使用 --starter-version=X.Y.Z 显式指定已发布版本`)
   }
-  console.warn(`⚠ 未能从 CHANGELOG.md 解析最新已发布版本，回退使用 revision=${match[1]}（可能是未发布坐标）`)
-  return { version: match[1], source: '根 pom revision（回退）' }
+  const version = released.find((candidate) => published.has(candidate))
+  if (!version) {
+    throw new Error(
+      `CHANGELOG 中的版本（${released.join('、')}）均未出现在 Maven Central（可能有 tag 未 deploy）；`
+      + '请先完成发布，或使用 --starter-version=X.Y.Z 显式指定已发布版本')
+  }
+  return { version, source: 'CHANGELOG 最新已发布版本（已校验 Maven Central）' }
 }
 
 /** 读取 starter 基线使用的 Spring Boot 版本，保证生成项目与 starter 平台版本一致 */
@@ -178,7 +215,7 @@ async function main() {
     for (const [name, preset] of Object.entries(PRESETS)) {
       console.log(`  ${name.padEnd(14)} ${preset.description}`)
     }
-    console.log('\n选项：--group= --package= --name= --port= --out= --force')
+    console.log('\n选项：--group= --package= --name= --port= --out= --starter-version= --force')
     return
   }
 
@@ -201,7 +238,8 @@ async function main() {
   const appName = options.name ?? artifactId
   const port = options.port ?? preset.port
   const outDir = resolve(options.out ?? `./${artifactId}`)
-  const { version, source: versionSource } = await starterVersion()
+  const { version, source: versionSource } =
+    await starterVersion(options['starter-version'] ?? process.env.YPBIN_STARTER_VERSION)
   const bootVersion = await springBootVersion()
 
   const values = {

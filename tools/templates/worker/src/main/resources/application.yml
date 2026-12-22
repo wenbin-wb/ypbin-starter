@@ -21,5 +21,5 @@ ypbin:
     # access-token: <your-token>
     appname: __ARTIFACT_ID__
     port: 9999
-    # GLUE（非 BEAN）模式开关，默认 true；只跑 @XxlJob 时保持默认即可
-    # glue-enabled: true
+    # GLUE（非 BEAN）模式开关，默认 false（安全基线，关闭远程脚本执行面）；只跑 @Bean 任务保持默认
+    # glue-enabled: false

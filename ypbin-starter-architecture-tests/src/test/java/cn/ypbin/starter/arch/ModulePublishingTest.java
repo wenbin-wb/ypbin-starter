@@ -132,7 +132,7 @@ class ModulePublishingTest {
             for (Path pom : stream
                 .filter(Files::isRegularFile)
                 .filter(path -> path.getFileName().toString().equals("pom.xml"))
-                .filter(path -> !path.toString().contains("/target/"))
+                .filter(path -> !path.toString().replace('\\', '/').contains("/target/"))
                 .toList()) {
                 Path moduleDir = pom.getParent();
                 if (moduleDir.equals(repoRoot) || !skipPublishing(moduleDir)) {
@@ -168,5 +168,30 @@ class ModulePublishingTest {
             }
         }
         assertThat(problems).isEmpty();
+    }
+
+    @Test
+    @DisplayName("根 pom 顶层模块必须全部被架构测试依赖覆盖（新模块不得漏出字节码门禁）")
+    void everyTopLevelModuleShouldBeCoveredByArchitectureTests() throws IOException {
+        List<String> modules = topLevelModules(rootPom);
+        Set<String> excluded = Set.of("ypbin-starter-bom", "ypbin-starter-dependencies");
+        String archPom = Files.readString(repoRoot.resolve("ypbin-starter-architecture-tests/pom.xml"),
+            StandardCharsets.UTF_8);
+        Set<String> dependencies = new LinkedHashSet<>();
+        Matcher matcher = Pattern.compile(
+            "<dependency>\\s*<groupId>cn\\.ypbin</groupId>\\s*<artifactId>([^<]+)</artifactId>",
+            Pattern.DOTALL).matcher(archPom);
+        while (matcher.find()) {
+            dependencies.add(matcher.group(1).trim());
+        }
+        List<String> missing = modules.stream()
+            .filter(module -> !excluded.contains(module))
+            .filter(module -> !dependencies.contains(module))
+            .toList();
+
+        assertThat(missing)
+            .as("以下模块在根 pom 顶层 modules 中，但未被 architecture-tests 依赖覆盖，"
+                + "其字节码不会进入 CodingRulesTest / LayeringRulesTest / 自动配置门禁")
+            .isEmpty();
     }
 }
