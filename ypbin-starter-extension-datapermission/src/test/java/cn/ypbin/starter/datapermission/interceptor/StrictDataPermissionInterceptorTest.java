@@ -116,6 +116,17 @@ class StrictDataPermissionInterceptorTest {
     }
 
     @Test
+    @DisplayName("DELETE ... USING 时 fail-closed 拒绝")
+    void deleteWithUsingShouldBeRejected() {
+        DataPermissionContext.enter();
+        String sql = "DELETE FROM sys_order USING sys_order_archive WHERE sys_order.id = sys_order_archive.id";
+
+        assertThatThrownBy(() -> interceptor.supplement(sql, SqlCommandType.DELETE, "com.demo.OrderMapper.purge"))
+            .isInstanceOf(BusinessException.class)
+            .hasMessageContaining("USING");
+    }
+
+    @Test
     @DisplayName("无 JOIN 的 UPDATE 原样返回，改写交由父类")
     void updateWithoutJoinShouldStayUntouched() {
         DataPermissionContext.enter();
