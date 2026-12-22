@@ -27,7 +27,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import cn.ypbin.starter.crud.model.BatchDeleteBody;
 import cn.ypbin.starter.crud.model.PageQuery;
+import cn.ypbin.starter.crud.model.StatusUpdateBody;
 import cn.ypbin.starter.crud.service.BaseService;
 import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.Test;
@@ -162,14 +164,14 @@ class CrudControllerBatchAndStatusTest {
 
     @Test
     void batchDeleteBodyDtoShouldWork() {
-        CrudController.BatchDeleteBody body = new CrudController.BatchDeleteBody();
+        BatchDeleteBody body = new BatchDeleteBody();
         body.setIds(java.util.List.of(1L, 2L));
         assertThat(body.getIds()).containsExactly(1L, 2L);
     }
 
     @Test
     void statusUpdateBodyDtoShouldWork() {
-        CrudController.StatusUpdateBody body = new CrudController.StatusUpdateBody();
+        StatusUpdateBody body = new StatusUpdateBody();
         body.setStatus(1);
         assertThat(body.getStatus()).isEqualTo(1);
     }
