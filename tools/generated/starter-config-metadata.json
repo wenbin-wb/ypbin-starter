@@ -1,7 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T04:28:38.869Z",
- (chore(metadata): 变基后重新导出配置元数据)
+  "generatedAt": "2026-12-22T05:07:19.876Z",
   "sourceRoot": "ypbin-starter",
   "methodology": [
     "扫描各模块 target/classes/META-INF/spring-configuration-metadata.json（spring-boot-configuration-processor 产物）",
@@ -14,9 +13,9 @@
   "summary": {
     "moduleCount": 41,
     "modulesWithConfigCount": 31,
-    "customPropertyCount": 421,
+    "customPropertyCount": 420,
     "standardHostPropertyCount": 40,
-    "totalEntryCount": 461,
+    "totalEntryCount": 460,
     "modulesWithoutMetadata": 11
   },
   "prefixIndex": [
@@ -2757,7 +2756,7 @@
           "defaultValue": null,
           "required": false,
           "requiredWhen": null,
-          "description": "客户端不可直接传入、需由可信网关签发的请求头",
+          "description": "客户端不可直接传入、需由可信网关签发/重写的请求头",
           "allowedValues": [],
           "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
           "safetyNotes": [],
@@ -8432,70 +8431,6 @@
               "kind": "java-property",
               "path": "ypbin-starter-messaging/src/main/java/cn/ypbin/starter/messaging/mqtt/MqttProperties.java",
               "line": 77
-            }
-          ],
-          "group": "ypbin.mqtt",
-          "deprecation": null
-        },
-        {
-          "module": "ypbin-starter-messaging",
-          "key": "ypbin.mqtt.time-to-wait",
-          "type": "java.lang.Integer",
-          "defaultDefined": true,
-          "defaultValue": 30,
-          "required": false,
-          "requiredWhen": null,
-          "description": "连接/断开等待超时（秒），默认 30；Paho 默认 -1 会无限阻塞",
-          "allowedValues": [],
-          "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
-          "safetyNotes": [],
-          "sources": [
-            {
-              "kind": "java-property",
-              "path": "ypbin-starter-messaging/src/main/java/cn/ypbin/starter/messaging/mqtt/MqttProperties.java",
-              "line": 53
-            }
-          ],
-          "default": 30,
-          "values": [],
-          "notes": [],
-          "source": [
-            {
-              "kind": "java-property",
-              "path": "ypbin-starter-messaging/src/main/java/cn/ypbin/starter/messaging/mqtt/MqttProperties.java",
-              "line": 53
-            }
-          ],
-          "group": "ypbin.mqtt",
-          "deprecation": null
-        },
-        {
-          "module": "ypbin-starter-messaging",
-          "key": "ypbin.mqtt.time-to-wait",
-          "type": "java.lang.Integer",
-          "defaultDefined": true,
-          "defaultValue": 30,
-          "required": false,
-          "requiredWhen": null,
-          "description": "连接/断开等待超时（秒），默认 30；Paho 默认 -1 会无限阻塞",
-          "allowedValues": [],
-          "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
-          "safetyNotes": [],
-          "sources": [
-            {
-              "kind": "java-property",
-              "path": "ypbin-starter-messaging/src/main/java/cn/ypbin/starter/messaging/mqtt/MqttProperties.java",
-              "line": null
-            }
-          ],
-          "default": 30,
-          "values": [],
-          "notes": [],
-          "source": [
-            {
-              "kind": "java-property",
-              "path": "ypbin-starter-messaging/src/main/java/cn/ypbin/starter/messaging/mqtt/MqttProperties.java",
-              "line": null
             }
           ],
           "group": "ypbin.mqtt",
