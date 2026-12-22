@@ -114,7 +114,9 @@ public interface CacheService {
      * @return 实际删除的键数量
      * @since 2026-12-22
      */
-    long deleteByPrefix(String prefix);
+    default long deleteByPrefix(String prefix) {
+        throw new UnsupportedOperationException("当前 CacheService 实现未支持 deleteByPrefix，请升级实现类");
+    }
 
     /**
      * 批量读取（单次 pipeline 往返）。
@@ -134,7 +136,9 @@ public interface CacheService {
      * @return 命中的键值对；入参为空集时返回空 Map（<strong>不为 {@code null}</strong>）
      * @since 2026-12-22
      */
-    <K, T> Map<K, T> batchGet(Collection<K> keys, Class<T> type);
+    default <K, T> Map<K, T> batchGet(Collection<K> keys, Class<T> type) {
+        throw new UnsupportedOperationException("当前 CacheService 实现未支持 batchGet，请升级实现类");
+    }
 
     /**
      * 批量写入（单次 pipeline 往返）。
@@ -151,7 +155,9 @@ public interface CacheService {
      * @param <T>     值类型
      * @since 2026-12-22
      */
-    <K, T> void batchSet(Map<K, T> entries, @Nullable Duration ttl);
+    default <K, T> void batchSet(Map<K, T> entries, @Nullable Duration ttl) {
+        throw new UnsupportedOperationException("当前 CacheService 实现未支持 batchSet，请升级实现类");
+    }
 
     /**
      * 判断键是否存在。
