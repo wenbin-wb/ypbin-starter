@@ -72,6 +72,9 @@ jobs:
       - name: 校验配置元数据未漂移
         run: node tools/export-config-metadata.mjs --check
 
+      - name: 校验配置元数据完整性（源码配置键均进入元数据）
+        run: node tools/check-config-metadata-completeness.mjs
+
       # 埋点事件目录是前后端共用的契约（docs/tracking-events.json 为事实源），
       # 手工改生成物或改目录后忘记重生成都必须在这里被拦下。
       - name: 校验埋点事件目录未漂移
@@ -94,6 +97,27 @@ jobs:
           name: jacoco-coverage-reports
           path: "**/target/site/jacoco/"
           if-no-files-found: ignore
+
+  notify-site:
+    name: 通知站点同步配置元数据
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    steps:
+      - name: Dispatch site metadata sync
+        env:
+          YPBIN_DISPATCH_TOKEN: ${{ secrets.YPBIN_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "${YPBIN_DISPATCH_TOKEN}" ]; then
+            echo "::warning::YPBIN_DISPATCH_TOKEN 未配置，跳过 site metadata 同步通知"
+            exit 0
+          fi
+          curl -fsS -X POST \
+            -H "Authorization: Bearer ${YPBIN_DISPATCH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/wenbin-wb/ypbin-site/dispatches \
+            -d '{"event_type":"starter-metadata-updated"}'
 
   integration-tests:
     name: 集成测试（Testcontainers）
