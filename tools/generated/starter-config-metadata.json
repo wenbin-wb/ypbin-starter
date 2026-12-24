@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T10:20:36.439Z",
+  "generatedAt": "2026-12-23T07:15:00.163Z",
   "sourceRoot": "ypbin-starter",
   "methodology": [
     "扫描各模块 target/classes/META-INF/spring-configuration-metadata.json（spring-boot-configuration-processor 产物）",
@@ -14,8 +14,8 @@
     "moduleCount": 41,
     "modulesWithConfigCount": 31,
     "customPropertyCount": 435,
-    "standardHostPropertyCount": 40,
-    "totalEntryCount": 475,
+    "standardHostPropertyCount": 53,
+    "totalEntryCount": 488,
     "modulesWithoutMetadata": 11
   },
   "prefixIndex": [
@@ -571,7 +571,38 @@
           "deprecation": null
         }
       ],
-      "standardHostProperties": []
+      "standardHostProperties": [
+        {
+          "module": "ypbin-starter-ai",
+          "key": "spring.ai.openai.chat.options.stream-options.include-usage",
+          "type": "java.lang.Boolean",
+          "defaultDefined": false,
+          "defaultValue": null,
+          "required": false,
+          "requiredWhen": null,
+          "description": "Spring AI 流式用量回传开关；宿主自定义 stream-options.* 时必须显式设为 true，否则上游不回传 usage、用量字段为 null。starter 只做启动期告警，不自动补全。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-ai/src/main/java/cn/ypbin/starter/ai/autoconfigure/chat/AiStreamOptionsMissingIncludeUsageAutoConfiguration.java",
+              "line": 68
+            }
+          ],
+          "default": null,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-ai/src/main/java/cn/ypbin/starter/ai/autoconfigure/chat/AiStreamOptionsMissingIncludeUsageAutoConfiguration.java",
+              "line": 68
+            }
+          ]
+        }
+      ]
     },
     "ypbin-starter-api-crypto": {
       "configurationProperties": [
@@ -1695,16 +1726,16 @@
           "module": "ypbin-starter-cache",
           "key": "ypbin.cache.batch-delete.scan-count",
           "type": "java.lang.Integer",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": 200,
           "required": false,
           "requiredWhen": null,
-          "description": "传递给 Redis SCAN 命令 COUNT 选项的步长，默认 {@value RedisUtils#DEFAULT_SCAN_COUNT}。",
+          "description": "传递给 Redis SCAN 命令 COUNT 选项的步长，默认 RedisUtils#DEFAULT_SCAN_COUNT。",
           "allowedValues": [],
           "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
           "safetyNotes": [],
           "sources": [],
-          "default": null,
+          "default": 200,
           "values": [],
           "notes": [],
           "source": [],
@@ -2483,6 +2514,336 @@
               "line": 49
             }
           ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "ypbin.downstream.defaults-enabled",
+          "type": "java.lang.Boolean",
+          "defaultDefined": true,
+          "defaultValue": true,
+          "required": false,
+          "requiredWhen": null,
+          "description": "下游服务默认属性注入总开关：开启时以最低优先级注入 ypbin.tenant.fail-on-missing-tenant=true（方向安全）；关闭后不注入这些默认值。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/DownstreamDefaultsEnvironmentPostProcessor.java",
+              "line": 89
+            }
+          ],
+          "default": true,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/DownstreamDefaultsEnvironmentPostProcessor.java",
+              "line": 89
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "ypbin.downstream.security-interceptor-disabled",
+          "type": "java.lang.Boolean",
+          "defaultDefined": true,
+          "defaultValue": false,
+          "required": false,
+          "requiredWhen": null,
+          "description": "显式 opt-in：设为 true 时本组件注入 ypbin.security.interceptor=false（关闭全局登录拦截）；默认 false，不自动放宽安全校验。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/DownstreamDefaultsEnvironmentPostProcessor.java",
+              "line": 99
+            }
+          ],
+          "default": false,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "java-property",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/DownstreamDefaultsEnvironmentPostProcessor.java",
+              "line": 99
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "spring.cloud.openfeign.client.config.default.connect-timeout",
+          "type": "java.lang.Integer",
+          "defaultDefined": true,
+          "defaultValue": 5000,
+          "required": false,
+          "requiredWhen": null,
+          "description": "OpenFeign 默认建连超时（毫秒）；starter 注入最低优先级默认值，业务可覆盖。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 76
+            }
+          ],
+          "default": 5000,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 76
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "spring.cloud.openfeign.client.config.default.read-timeout",
+          "type": "java.lang.Integer",
+          "defaultDefined": true,
+          "defaultValue": 10000,
+          "required": false,
+          "requiredWhen": null,
+          "description": "OpenFeign 默认读取超时（毫秒）；starter 注入最低优先级默认值，业务可覆盖。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 78
+            }
+          ],
+          "default": 10000,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 78
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "spring.cloud.compatibility-verifier.enabled",
+          "type": "java.lang.Boolean",
+          "defaultDefined": true,
+          "defaultValue": false,
+          "required": false,
+          "requiredWhen": null,
+          "description": "Spring Cloud compatibility-verifier 开关；starter 注入 false 以避免 Boot 4.x 兼容性误报。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 82
+            }
+          ],
+          "default": false,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 82
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "resilience4j.timelimiter.configs.default.timeout-duration",
+          "type": "java.lang.String",
+          "defaultDefined": true,
+          "defaultValue": "15s",
+          "required": false,
+          "requiredWhen": null,
+          "description": "Resilience4j TimeLimiter 默认超时；starter 注入最低优先级默认值，业务可覆盖。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 90
+            }
+          ],
+          "default": "15s",
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 90
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "resilience4j.circuitbreaker.configs.default.sliding-window-size",
+          "type": "java.lang.Integer",
+          "defaultDefined": true,
+          "defaultValue": 20,
+          "required": false,
+          "requiredWhen": null,
+          "description": "Resilience4j CircuitBreaker 默认滑动窗口大小；starter 注入最低优先级默认值。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 93
+            }
+          ],
+          "default": 20,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 93
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "resilience4j.circuitbreaker.configs.default.failure-rate-threshold",
+          "type": "java.lang.Integer",
+          "defaultDefined": true,
+          "defaultValue": 50,
+          "required": false,
+          "requiredWhen": null,
+          "description": "Resilience4j CircuitBreaker 默认失败率阈值（%）；starter 注入最低优先级默认值。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 95
+            }
+          ],
+          "default": 50,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 95
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "resilience4j.circuitbreaker.configs.default.minimum-number-of-calls",
+          "type": "java.lang.Integer",
+          "defaultDefined": true,
+          "defaultValue": 10,
+          "required": false,
+          "requiredWhen": null,
+          "description": "Resilience4j CircuitBreaker 默认最小调用次数；starter 注入最低优先级默认值。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 97
+            }
+          ],
+          "default": 10,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 97
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "resilience4j.circuitbreaker.configs.default.permitted-number-of-calls-in-half-open-state",
+          "type": "java.lang.Integer",
+          "defaultDefined": true,
+          "defaultValue": 10,
+          "required": false,
+          "requiredWhen": null,
+          "description": "Resilience4j CircuitBreaker 半开态最大放行调用数；starter 注入最低优先级默认值。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 100
+            }
+          ],
+          "default": 10,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 100
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-cloud-core",
+          "key": "resilience4j.circuitbreaker.configs.default.wait-duration-in-open-state",
+          "type": "java.lang.String",
+          "defaultDefined": true,
+          "defaultValue": "10s",
+          "required": false,
+          "requiredWhen": null,
+          "description": "Resilience4j CircuitBreaker 打开态等待时长；starter 注入最低优先级默认值。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 102
+            }
+          ],
+          "default": "10s",
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-cloud-core/src/main/java/cn/ypbin/starter/cloud/autoconfigure/FeignDefaultsEnvironmentPostProcessor.java",
+              "line": 102
+            }
+          ]
         }
       ]
     },
@@ -2524,8 +2885,8 @@
           "module": "ypbin-starter-cloud-gateway",
           "key": "ypbin.gateway.access-log.order",
           "type": "java.lang.Integer",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": "LOWEST_PRECEDENCE - 100",
           "required": false,
           "requiredWhen": null,
           "description": "过滤器顺序（数值越小越先执行）",
@@ -2539,7 +2900,7 @@
               "line": 49
             }
           ],
-          "default": null,
+          "default": "LOWEST_PRECEDENCE - 100",
           "values": [],
           "notes": [],
           "source": [
@@ -2576,8 +2937,15 @@
           "module": "ypbin-starter-cloud-gateway",
           "key": "ypbin.gateway.auth.exclude-paths",
           "type": "java.util.List<java.lang.String>",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": [
+            "/actuator/health",
+            "/actuator/health/**",
+            "/actuator/info",
+            "/v3/api-docs/**",
+            "/swagger-ui/**",
+            "/swagger-ui.html"
+          ],
           "required": false,
           "requiredWhen": null,
           "description": "",
@@ -2587,7 +2955,14 @@
             "如需暴露更多 actuator 端点请显式声明，建议仅放行 health/info。"
           ],
           "sources": [],
-          "default": null,
+          "default": [
+            "/actuator/health",
+            "/actuator/health/**",
+            "/actuator/info",
+            "/v3/api-docs/**",
+            "/swagger-ui/**",
+            "/swagger-ui.html"
+          ],
           "values": [],
           "notes": [
             "如需暴露更多 actuator 端点请显式声明，建议仅放行 health/info。"
@@ -2836,8 +3211,16 @@
           "module": "ypbin-starter-cloud-gateway",
           "key": "ypbin.gateway.header-sanitize.headers",
           "type": "java.util.List<java.lang.String>",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": [
+            "X-User-Id",
+            "X-User-Name",
+            "X-Tenant-Id",
+            "X-Dept-Id",
+            "X-Roles",
+            "X-Gateway-Signed",
+            "X-Internal-Token"
+          ],
           "required": false,
           "requiredWhen": null,
           "description": "客户端不可直接传入、需由可信网关签发/重写的请求头",
@@ -2845,7 +3228,15 @@
           "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
           "safetyNotes": [],
           "sources": [],
-          "default": null,
+          "default": [
+            "X-User-Id",
+            "X-User-Name",
+            "X-Tenant-Id",
+            "X-Dept-Id",
+            "X-Roles",
+            "X-Gateway-Signed",
+            "X-Internal-Token"
+          ],
           "values": [],
           "notes": [],
           "source": [],
@@ -3112,8 +3503,8 @@
           "module": "ypbin-starter-cloud-gateway",
           "key": "ypbin.gateway.rate-limit.path-prefixes",
           "type": "java.util.List<java.lang.String>",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": [],
           "required": false,
           "requiredWhen": null,
           "description": "生效路径前缀（任一命中即限流；为空 = 过滤器不生效，不碰 Redis）。",
@@ -3127,7 +3518,7 @@
               "line": 45
             }
           ],
-          "default": null,
+          "default": [],
           "values": [],
           "notes": [],
           "source": [
@@ -7649,8 +8040,13 @@
           "module": "ypbin-starter-log",
           "key": "ypbin.log.access.mask-headers",
           "type": "java.util.List<java.lang.String>",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": [
+            "authorization",
+            "cookie",
+            "token",
+            "x-gateway-signed"
+          ],
           "required": false,
           "requiredWhen": null,
           "description": "敏感请求头关键字（头名小写包含即掩码值），默认掩码授权/会话相关头",
@@ -7664,7 +8060,12 @@
               "line": 40
             }
           ],
-          "default": null,
+          "default": [
+            "authorization",
+            "cookie",
+            "token",
+            "x-gateway-signed"
+          ],
           "values": [],
           "notes": [],
           "source": [
@@ -10040,8 +10441,8 @@
           "module": "ypbin-starter-security",
           "key": "ypbin.security.excludes",
           "type": "java.util.List<java.lang.String>",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": [],
           "required": false,
           "requiredWhen": null,
           "description": "放行路径（无需登录即可访问），支持 Ant 风格",
@@ -10055,7 +10456,7 @@
               "line": 65
             }
           ],
-          "default": null,
+          "default": [],
           "values": [],
           "notes": [],
           "source": [
@@ -10110,8 +10511,8 @@
           "module": "ypbin-starter-security",
           "key": "ypbin.security.identity.trusted-source-header",
           "type": "java.lang.String",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": "X-Gateway-Signed",
           "required": false,
           "requiredWhen": null,
           "description": "身份头来源标记头名（由可信网关在清洗外部身份头后签发）。",
@@ -10125,7 +10526,7 @@
               "line": 46
             }
           ],
-          "default": null,
+          "default": "X-Gateway-Signed",
           "values": [],
           "notes": [],
           "source": [
@@ -10174,8 +10575,10 @@
           "module": "ypbin-starter-security",
           "key": "ypbin.security.includes",
           "type": "java.util.List<java.lang.String>",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": [
+            "/**"
+          ],
           "required": false,
           "requiredWhen": null,
           "description": "拦截路径，默认拦截全部",
@@ -10189,7 +10592,9 @@
               "line": 62
             }
           ],
-          "default": null,
+          "default": [
+            "/**"
+          ],
           "values": [],
           "notes": [],
           "source": [
@@ -10306,7 +10711,7 @@
           "defaultValue": "X-Internal-Token",
           "required": false,
           "requiredWhen": null,
-          "description": "凭证请求头名，默认 {@value #DEFAULT_HEADER_NAME}（改动需与携带侧同步）",
+          "description": "凭证请求头名，默认 #DEFAULT_HEADER_NAME（改动需与携带侧同步）",
           "allowedValues": [],
           "enablement": "绑定后由对应模块读取；模块还需满足类路径和自动装配条件。",
           "safetyNotes": [],
@@ -10462,8 +10867,11 @@
           "module": "ypbin-starter-security",
           "key": "ypbin.security.management.public-paths",
           "type": "java.util.List<java.lang.String>",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": [
+            "/health",
+            "/info"
+          ],
           "required": false,
           "requiredWhen": null,
           "description": "放行的公开端点（相对 #basePath 的路径，支持 Ant 风格），默认放行 health/info——这两个端点是有意公开的（可用性探针），不得误伤。",
@@ -10477,7 +10885,10 @@
               "line": 58
             }
           ],
-          "default": null,
+          "default": [
+            "/health",
+            "/info"
+          ],
           "values": [],
           "notes": [],
           "source": [
@@ -12103,8 +12514,8 @@
           "module": "ypbin-starter-storage",
           "key": "ypbin.storage.max-file-size",
           "type": "java.lang.Long",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": 104857600,
           "required": false,
           "requiredWhen": null,
           "description": "单次上传默认最大字节数，默认 100MB；-1 表示不限制",
@@ -12118,7 +12529,7 @@
               "line": 50
             }
           ],
-          "default": null,
+          "default": 104857600,
           "values": [],
           "notes": [],
           "source": [
@@ -14319,8 +14730,12 @@
           "module": "ypbin-starter-web",
           "key": "ypbin.web.security-headers.headers",
           "type": "java.util.Map<java.lang.String,java.lang.String>",
-          "defaultDefined": false,
-          "defaultValue": null,
+          "defaultDefined": true,
+          "defaultValue": [
+            "X-Content-Type-Options=nosniff",
+            "X-Frame-Options=SAMEORIGIN",
+            "Referrer-Policy=strict-origin-when-cross-origin"
+          ],
           "required": false,
           "requiredWhen": null,
           "description": "头名 → 头值；值为空字符串表示不注入该头",
@@ -14334,7 +14749,11 @@
               "line": 73
             }
           ],
-          "default": null,
+          "default": [
+            "X-Content-Type-Options=nosniff",
+            "X-Frame-Options=SAMEORIGIN",
+            "Referrer-Policy=strict-origin-when-cross-origin"
+          ],
           "values": [],
           "notes": [],
           "source": [
@@ -14470,6 +14889,36 @@
               "kind": "spring-standard-or-third-party",
               "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/WebDefaultsEnvironmentPostProcessor.java",
               "line": 50
+            }
+          ]
+        },
+        {
+          "module": "ypbin-starter-web",
+          "key": "spring.threads.virtual.enabled",
+          "type": "java.lang.Boolean",
+          "defaultDefined": true,
+          "defaultValue": true,
+          "required": false,
+          "requiredWhen": null,
+          "description": "JDK 21 虚拟线程开关；starter 以最低优先级默认开启，让 Tomcat 请求处理使用虚拟线程。",
+          "allowedValues": [],
+          "enablement": "由宿主 Spring/第三方组件读取；starter 可能注入低优先级默认值。",
+          "safetyNotes": [],
+          "sources": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/WebDefaultsEnvironmentPostProcessor.java",
+              "line": 55
+            }
+          ],
+          "default": true,
+          "values": [],
+          "notes": [],
+          "source": [
+            {
+              "kind": "spring-standard-or-third-party",
+              "path": "ypbin-starter-web/src/main/java/cn/ypbin/starter/web/autoconfigure/WebDefaultsEnvironmentPostProcessor.java",
+              "line": 55
             }
           ]
         }

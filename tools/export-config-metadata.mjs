@@ -197,6 +197,7 @@ function cleanDescription(description) {
   // 仅取首段：截断到空行或 <p> 之前
   text = text.split(/\n\s*\n|<p>/)[0]
   // 内联 Javadoc 标记 → 纯文本
+  text = text.replace(/\{@value\s+([^}]*)\}/g, '$1')
   text = text.replace(/\{@(?:code|link|linkplain|literal)\s+([^}]*)\}/g, '$1')
   // HTML 标签与转义实体
   text = text.replace(/<[^>]+>/g, ' ')
@@ -358,8 +359,8 @@ async function expandObjectProperties(module, entries, modules, extras, knownKey
         module,
         key,
         type: field.type,
-        defaultDefined: field.defaultValue !== null,
-        defaultValue: field.defaultValue,
+        defaultDefined: (extras.defaults?.[key] ?? field.defaultValue) !== null,
+        defaultValue: extras.defaults?.[key] ?? field.defaultValue,
         required: false,
         requiredWhen: null,
         description: field.description || `${entry.description}（${field.name}）`,
@@ -367,7 +368,7 @@ async function expandObjectProperties(module, entries, modules, extras, knownKey
         enablement: extras.enablement[key] ?? `作为${kindText}配置。`,
         safetyNotes: notes,
         sources,
-        default: field.defaultValue,
+        default: extras.defaults?.[key] ?? field.defaultValue,
         values: [],
         notes,
         source: sources,
@@ -477,7 +478,7 @@ async function scanConditionalSwitches(module, modules, extras, knownKeys, const
           key,
           type: havingValue === 'true' || havingValue === 'false' ? 'java.lang.Boolean' : 'java.lang.String',
           defaultDefined: matchIfMissing,
-          defaultValue: matchIfMissing ? havingValue : null,
+          defaultValue: extras.defaults?.[key] ?? (matchIfMissing ? havingValue : null),
           required: false,
           requiredWhen: null,
           description: extras.description?.[key] ?? `条件开关：${key}=${havingValue ?? '（任意值）'} 时装配 ${className}。`,
@@ -527,7 +528,7 @@ async function buildEntries(module, metadata, extras) {
     const sources = []
     if (relPath) sources.push({ kind: 'java-property', path: relPath, line })
     sources.push(...(property.sourceMethod ? [{ kind: 'java-method', path: relPath, line }] : []))
-    const defaultValue = property.defaultValue ?? null
+    const defaultValue = extras.defaults?.[key] ?? property.defaultValue ?? null
     const allowedValues = hints.get(key) ?? []
     const notes = extras.safetyNotes[key] ?? []
     entries.push({
