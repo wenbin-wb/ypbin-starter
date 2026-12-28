@@ -57,7 +57,7 @@
           与既有 nullaway.packages 同一约定；无分支的模块该计数器总数为 0，JaCoCo 不作判定（不失败）。
         -->
         <jacoco.branch.minimum>0.45</jacoco.branch.minimum>
-        <maven-source-plugin.version>3.3.1</maven-source-plugin.version>
+        <maven-source-plugin.version>3.5.0</maven-source-plugin.version>
         <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
         <maven-surefire-plugin.version>3.7.0</maven-surefire-plugin.version>
         <archunit.version>1.5.1</archunit.version>
